@@ -8,12 +8,12 @@ from rest_framework.response import Response
 from .models import (
     ClearanceForm, FormStatus, Dispute, Appointment,
     WorkflowStep, ClearanceApproval, ChecklistItem, PropertyExitPass,
-    Notification  # ✅ NEW
+    Notification, StudentDocument  # ✅ NEW
 )
 from .serializers import (
     ClearanceFormSerializer, DisputeSerializer, AppointmentSerializer,
     WorkflowStepSerializer, ChecklistItemSerializer, PropertyExitPassSerializer,
-    NotificationSerializer  # ✅ NEW
+    NotificationSerializer, StudentDocumentSerializer  # ✅ NEW
 )
 from accounts.models import SystemSetting, normalize_role
 
@@ -581,3 +581,136 @@ def student_notifications(request):
         # Mark all as read
         Notification.objects.filter(user=request.user, is_read=False).update(is_read=True)
         return Response({"status": "marked as read"})
+
+
+# ============================================================
+# ✅ STUDENT DOCUMENT LOCKER (NEW)
+# ============================================================
+
+@api_view(['GET', 'POST'])
+@permission_classes([IsAuthenticated])
+def student_documents(request):
+    """
+    GET  -> list the logged-in student's uploaded documents.
+    POST -> multipart upload of a new document
+           (title + target_department + file).
+
+    The frontend DocumentLocker.tsx sends a FormData body for POST.
+    """
+    if normalize_role(request.user.role) != 'student':
+        return Response({'detail': 'Only students can manage their locker.'}, status=403)
+
+    if request.method == 'GET':
+        docs = StudentDocument.objects.filter(student=request.user)
+        return Response(
+            StudentDocumentSerializer(docs, many=True, context={'request': request}).data
+        )
+
+    title = (request.data.get('title') or '').strip()
+    target_department = normalize_role(request.data.get('target_department'))
+    file_obj = request.FILES.get('file')
+
+    if not title or not target_department or not file_obj:
+        return Response(
+            {'detail': 'Title, target department, and file are required.'},
+            status=400
+        )
+
+    doc = StudentDocument.objects.create(
+        student=request.user,
+        title=title,
+        target_department=target_department,
+        file=file_obj,
+        status='pending'
+    )
+    return Response(
+        StudentDocumentSerializer(doc, context={'request': request}).data,
+        status=201
+    )
+
+
+@api_view(['DELETE'])
+@permission_classes([IsAuthenticated])
+def student_document_detail(request, pk):
+    """Delete a student's own document. Verified documents cannot be deleted."""
+    doc = StudentDocument.objects.filter(id=pk, student=request.user).first()
+    if not doc:
+        return Response({'detail': 'Document not found.'}, status=404)
+
+    if doc.status == 'verified':
+        return Response(
+            {'detail': 'Verified documents cannot be deleted.'},
+            status=403
+        )
+
+    doc.delete()
+    return Response(status=204)
+
+
+# ============================================================
+# ✅ STAFF DOCUMENT VERIFICATION (NEW)
+# ============================================================
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def staff_documents(request):
+    """
+    Staff sees documents targeted to their role. Admin sees all.
+    Uses the same role normalization as other staff endpoints.
+    """
+    role = normalize_role(request.user.role)
+    if role == 'student':
+        return Response({'detail': 'Students cannot view the staff queue.'}, status=403)
+
+    if role == 'admin':
+        docs = StudentDocument.objects.all().order_by('-uploaded_at')
+    else:
+        docs = StudentDocument.objects.filter(
+            target_department__iexact=role
+        ).order_by('-uploaded_at')
+
+    return Response(
+        StudentDocumentSerializer(docs, many=True, context={'request': request}).data
+    )
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def staff_document_action(request, pk):
+    """
+    Staff verifies or rejects a student document.
+    Body: { "action": "verify" | "reject", "note": "optional reason" }
+    """
+    role = normalize_role(request.user.role)
+    doc = StudentDocument.objects.filter(id=pk).first()
+    if not doc:
+        return Response({'detail': 'Document not found.'}, status=404)
+
+    if role != 'admin' and normalize_role(doc.target_department) != role:
+        return Response({'detail': 'This document is for another office.'}, status=403)
+
+    action = (request.data.get('action') or '').lower()
+    if action not in ('verify', 'reject'):
+        return Response(
+            {'detail': "action must be 'verify' or 'reject'."},
+            status=400
+        )
+
+    doc.status = 'verified' if action == 'verify' else 'rejected'
+    doc.note = request.data.get('note', '')
+    doc.save()
+
+    # Notify the student (same pattern as dorm_validate_exit_pass)
+    Notification.objects.create(
+        user=doc.student,
+        title=f"Document {doc.status.capitalize()}",
+        message=(
+            f"Your document '{doc.title}' has been {doc.status} by "
+            f"{role.replace('_', ' ')}."
+        ),
+        type='success' if doc.status == 'verified' else 'warning'
+    )
+
+    return Response(
+        StudentDocumentSerializer(doc, context={'request': request}).data
+    )
