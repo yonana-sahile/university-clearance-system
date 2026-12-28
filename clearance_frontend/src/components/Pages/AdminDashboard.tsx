@@ -9,7 +9,8 @@ import {
   SearchOutlined, CodeOutlined, LockOutlined, UnlockOutlined, UserAddOutlined,
   BankOutlined, ApartmentOutlined, TeamOutlined, CheckCircleOutlined,
   UserOutlined, DatabaseOutlined, SafetyCertificateOutlined,
-  SafetyOutlined, FileTextOutlined, SettingOutlined
+  SafetyOutlined, FileTextOutlined, SettingOutlined,
+  ArrowUpOutlined, ArrowDownOutlined
 } from '@ant-design/icons';
 import { apiFetch } from '../../utils/api';
 import type { ValidStudentCSV } from '../../types';
@@ -39,6 +40,15 @@ const THEME = {
   shadowMd: '0 4px 12px rgba(15, 23, 42, 0.08), 0 2px 4px rgba(15, 23, 42, 0.04)',
   shadowLg: '0 10px 30px rgba(15, 23, 42, 0.10), 0 4px 8px rgba(15, 23, 42, 0.04)',
 };
+
+// ─── Role normalization (mirrors backend normalize_role) ────────────
+const normalizeRole = (value: string) =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
 
 // ─── Reusable stat card ─────────────────────────────────────────────
 interface StatCardProps {
@@ -164,9 +174,14 @@ export default function AdminDashboard() {
     }
   };
 
+  // ✅ FIXED: Normalize role before sending so backend + frontend agree
   const handleAddStaff = async (values: any) => {
     try {
-      await apiFetch('admin/create-staff', { method: 'POST', body: JSON.stringify(values) });
+      const payload = {
+        ...values,
+        role: normalizeRole(values.role),
+      };
+      await apiFetch('admin/create-staff', { method: 'POST', body: JSON.stringify(payload) });
       message.success('Staff member created successfully!');
       setIsStaffModalOpen(false);
       staffForm.resetFields();
@@ -207,9 +222,17 @@ export default function AdminDashboard() {
     } catch (err: any) { message.error(err.message || 'Failed to delete department'); }
   };
 
+  // ✅ FIXED: Normalize role + optional order (backend auto-orders)
   const handleAddWorkflowStep = async (values: any) => {
     try {
-      await apiFetch('admin/workflow', { method: 'POST', body: JSON.stringify(values) });
+      const payload: any = {
+        name: values.name,
+        role_required: normalizeRole(values.role_required),
+      };
+      if (values.order !== undefined && values.order !== '' && values.order !== null) {
+        payload.order = Number(values.order);
+      }
+      await apiFetch('admin/workflow', { method: 'POST', body: JSON.stringify(payload) });
       message.success('Workflow step added!');
       loadAcademics();
     } catch (err: any) { message.error(err.message || 'Failed to add workflow step'); }
@@ -221,6 +244,27 @@ export default function AdminDashboard() {
       message.success('Workflow step removed!');
       loadAcademics();
     } catch (err: any) { message.error(err.message || 'Failed to remove workflow step'); }
+  };
+
+  // ✅ NEW: Reorder workflow step via single PATCH (backend re-sequences all)
+  const handleMoveWorkflowStep = async (index: number, direction: -1 | 1) => {
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= workflowSteps.length) return;
+
+    const current = workflowSteps[index];
+    const target = workflowSteps[targetIndex];
+
+    try {
+      // Send the target's order to swap positions. Backend re-sequences everything.
+      await apiFetch(`admin/workflow/${current.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ order: target.order }),
+      });
+      loadAcademics();
+      message.success('Workflow order updated!');
+    } catch (err: any) {
+      message.error(err.message || 'Failed to reorder workflow');
+    }
   };
 
   const downloadCSVTemplate = () => {
@@ -744,22 +788,31 @@ export default function AdminDashboard() {
 
             <Form.Item name="role" label="Role" rules={[{ required: true }]}>
               <AutoComplete
-                placeholder="Select or type custom role (e.g. supermarket)"
+                placeholder="Select or type custom role (e.g. sport_officer)"
                 size="large"
                 style={{ width: '100%', borderRadius: 10 }}
-                options={[
-                  { value: 'departmenthead', label: 'Department Head' },
-                  { value: 'librarian', label: 'Librarian' },
-                  { value: 'registrar', label: 'Registrar' },
-                  { value: 'cafeteria', label: 'Cafeteria' },
-                  { value: 'dormitory', label: 'Dormitory' },
-                  { value: 'psychology', label: 'Psychology' },
-                  { value: 'sportmaster', label: 'Sport Master' },
-                  { value: 'campuspolice', label: 'Campus Police' },
-                  { value: 'cooperationsharing', label: 'Coop Sharing' },
-                  { value: 'dopcordinator', label: 'DOP Coordinator' },
-                  { value: 'studentaffairs', label: 'Student Affairs' },
-                ]}
+                options={Array.from(
+                  new Map([
+                    ...workflowSteps.map(step => {
+                      const value = normalizeRole(step.role_required);
+                      return [value, { value, label: `${step.name} (${value})` }] as [string, { value: string; label: string }];
+                    }),
+                    ...[
+                      { value: 'departmenthead', label: 'Department Head' },
+                      { value: 'librarian', label: 'Librarian' },
+                      { value: 'registrar', label: 'Registrar' },
+                      { value: 'cafeteria', label: 'Cafeteria' },
+                      { value: 'dormitory', label: 'Dormitory' },
+                      { value: 'psychology', label: 'Psychology' },
+                      { value: 'sportmaster', label: 'Sport Master' },
+                      { value: 'sport_officer', label: 'Sport Officer' },
+                      { value: 'campuspolice', label: 'Campus Police' },
+                      { value: 'cooperationsharing', label: 'Coop Sharing' },
+                      { value: 'dopcordinator', label: 'DOP Coordinator' },
+                      { value: 'studentaffairs', label: 'Student Affairs' },
+                    ].map(o => [o.value, o] as [string, { value: string; label: string }]),
+                  ]).values()
+                )}
                 filterOption={(inputValue, option) =>
                   (option?.label as string)?.toUpperCase().indexOf(inputValue.toUpperCase()) !== -1 ||
                   (option?.value as string)?.toUpperCase().indexOf(inputValue.toUpperCase()) !== -1
@@ -908,7 +961,7 @@ export default function AdminDashboard() {
                   <div>
                     <Alert
                       message="Dynamic Workflow Engine"
-                      description="Add, remove, or reorder clearance steps. The backend will automatically route students through these steps in the exact order specified below."
+                      description="Add, remove, or reorder clearance steps. The backend automatically routes students through these steps in the order shown. Leave Order empty to append to the end."
                       type="info"
                       showIcon
                       style={{ marginBottom: 20, borderRadius: 8 }}
@@ -920,7 +973,7 @@ export default function AdminDashboard() {
 
                       <Form.Item name="role_required" rules={[{ required: true, message: 'Required' }]} style={{ flex: 1, minWidth: 180 }}>
                         <AutoComplete
-                          placeholder="Role (e.g. supermarket)"
+                          placeholder="Role (e.g. sport_officer)"
                           size="large"
                           style={{ width: '100%', borderRadius: 10 }}
                           options={[
@@ -929,6 +982,7 @@ export default function AdminDashboard() {
                             { value: 'cafeteria', label: 'Cafeteria' },
                             { value: 'psychology', label: 'Psychology' },
                             { value: 'sportmaster', label: 'Sport Master' },
+                            { value: 'sport_officer', label: 'Sport Officer' },
                             { value: 'campuspolice', label: 'Campus Police' },
                             { value: 'cooperationsharing', label: 'Coop Sharing' },
                             { value: 'dopcordinator', label: 'DOP Coordinator' },
@@ -944,8 +998,9 @@ export default function AdminDashboard() {
                         />
                       </Form.Item>
 
-                      <Form.Item name="order" rules={[{ required: true, message: 'Required' }]} style={{ width: 100 }}>
-                        <Input type="number" placeholder="Order" size="large" style={{ borderRadius: 10 }} />
+                      {/* ✅ Order is now optional — leave empty to auto-append */}
+                      <Form.Item name="order" style={{ width: 110 }}>
+                        <Input type="number" min={1} placeholder="Auto" size="large" style={{ borderRadius: 10 }} />
                       </Form.Item>
                       <Button type="primary" htmlType="submit" icon={<PlusOutlined />} size="large"
                         style={{ borderRadius: 10, background: THEME.warning, border: 'none', fontWeight: 600 }}>
@@ -962,11 +1017,25 @@ export default function AdminDashboard() {
                         { title: 'Step Name', dataIndex: 'name', render: (n: string) => <Text strong>{n}</Text> },
                         { title: 'Required Role', dataIndex: 'role_required', render: (r: string) => <Tag color="purple">{r}</Tag> },
                         {
-                          title: '', width: 70, align: 'right' as const,
-                          render: (_: any, r: any) => (
-                            <Popconfirm title="Remove this step permanently?" onConfirm={() => handleDeleteWorkflowStep(r.id)}>
-                              <Button size="small" danger icon={<DeleteOutlined />} style={{ borderRadius: 6 }} />
-                            </Popconfirm>
+                          title: '', width: 140, align: 'right' as const,
+                          render: (_: any, r: any, index: number) => (
+                            <Space size={4}>
+                              <Button
+                                size="small"
+                                icon={<ArrowUpOutlined />}
+                                disabled={index === 0}
+                                onClick={() => handleMoveWorkflowStep(index, -1)}
+                              />
+                              <Button
+                                size="small"
+                                icon={<ArrowDownOutlined />}
+                                disabled={index === workflowSteps.length - 1}
+                                onClick={() => handleMoveWorkflowStep(index, 1)}
+                              />
+                              <Popconfirm title="Remove this step permanently?" onConfirm={() => handleDeleteWorkflowStep(r.id)}>
+                                <Button size="small" danger icon={<DeleteOutlined />} style={{ borderRadius: 6 }} />
+                              </Popconfirm>
+                            </Space>
                           ),
                         },
                       ]}
