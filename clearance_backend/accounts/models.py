@@ -1,5 +1,20 @@
+import re
+
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+
+
+def normalize_role(value: str) -> str:
+    """
+    Converts ANY role typed by admin into one clean format:
+    'Sport Officer', 'Sport_Officer', 'sport-officer', 'sport officer' -> 'sport_officer'
+    """
+    if not value:
+        return ''
+    v = str(value).strip().lower()
+    v = re.sub(r'[\s\-]+', '_', v)
+    v = re.sub(r'_+', '_', v)
+    return v.strip('_')
 
 
 class Role(models.TextChoices):
@@ -61,6 +76,11 @@ class User(AbstractUser):
     # ✅ FIELDS FOR PASSWORD RESET
     reset_otp = models.CharField(max_length=6, blank=True, null=True)
     reset_otp_expiry = models.DateTimeField(blank=True, null=True)
+
+    def save(self, *args, **kwargs):
+        if self.role:
+            self.role = normalize_role(self.role)
+        super().save(*args, **kwargs)
 
     def full_name(self):
         return f"{self.first_name} {self.last_name}".strip() or self.username
