@@ -6,7 +6,7 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 
-from .models import User, College, Department, Building, SystemSetting
+from .models import User, College, Department, Building, SystemSetting, normalize_role
 from .serializers import (
     UserSerializer, RegisterSerializer, LoginSerializer,
     CollegeSerializer, DepartmentSerializer, BuildingSerializer,
@@ -184,6 +184,10 @@ def admin_create_staff(request):
     if User.objects.filter(username=data.get('username')).exists():
         return Response({'detail': 'Username already exists.'}, status=400)
 
+    role = normalize_role(data.get('role'))
+    if not role:
+        return Response({'detail': 'Role is required.'}, status=400)
+
     # ✅ FIXED: Find the department by ID instead of name to prevent collisions
     dept_id = data.get('department_id')
     dept = Department.objects.filter(id=dept_id).first() if dept_id else None
@@ -194,7 +198,7 @@ def admin_create_staff(request):
         password=data.get('password'),
         first_name=data.get('first_name'),
         last_name=data.get('last_name'),
-        role=data.get('role'),
+        role=role,
         email=data.get('email', f"{data.get('username')}@mau.edu.et"),
         department=dept,
         college=college
@@ -322,18 +326,21 @@ def toggle_clearance_portal(request):
 @permission_classes([AllowAny])
 def public_roles(request):
     """
-    Returns a list of all unique roles currently active in the workflow.
+    Returns a list of all unique roles currently active in the workflow,
+    normalized to canonical slug format (e.g. 'sport_officer').
     The frontend login page uses this to build the dropdown dynamically.
     """
     from clearance_app.models import WorkflowStep
 
-    # Get unique roles from active workflow steps
-    roles = list(WorkflowStep.objects.filter(is_active=True).values_list('role_required', flat=True).distinct())
+    roles = list(
+        WorkflowStep.objects.filter(is_active=True)
+        .values_list('role_required', flat=True)
+        .distinct()
+    )
+    roles = [normalize_role(r) for r in roles if r]
 
-    # Always ensure these essential roles are available
-    if 'student' not in roles:
-        roles.append('student')
-    if 'admin' not in roles:
-        roles.append('admin')
+    for essential in ('student', 'admin'):
+        if essential not in roles:
+            roles.append(essential)
 
-    return Response(roles)
+    return Response(sorted(set(roles)))
