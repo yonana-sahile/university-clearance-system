@@ -16,7 +16,7 @@ class WorkflowStep(models.Model):
     order = models.PositiveIntegerField()  # 1, 2, 3, 4...
     is_active = models.BooleanField(default=True)  # Admin can turn a step on/off
 
-    # ✅ NEW: Dynamic Office Directory fields (all optional)
+    # ✅ Dynamic Office Directory fields (all optional)
     building = models.CharField(max_length=200, blank=True, default='')
     officer = models.CharField(max_length=150, blank=True, default='')
     phone = models.CharField(max_length=50, blank=True, default='')
@@ -57,7 +57,7 @@ class ClearanceForm(models.Model):
     # ✅ Save the student's pre-clearance checklist
     pre_clearance_checks = models.JSONField(default=dict, blank=True)
 
-    # ✅ NEW DYNAMIC FIELDS (Replaced the 20+ hardcoded fields)
+    # ✅ DYNAMIC FIELDS
     overall_status = models.CharField(
         max_length=40, choices=FormStatus.choices,
         default=FormStatus.IN_PROGRESS
@@ -177,24 +177,42 @@ class ChecklistItem(models.Model):
 class PropertyExitPass(models.Model):
     STATUS_CHOICES = [
         ('draft', 'Draft'),
-        ('pending', 'Pending Dorm Review'),
+        ('pending', 'Pending Department Review'),
         ('approved', 'Approved & Signed'),
         ('rejected', 'Rejected'),
     ]
-    student = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='exit_passes')
-    items = models.JSONField(default=list, blank=True)  # [{"item": "Laptop", "quantity": 1, "brand": "MacBook"}]
+    student = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='exit_passes'
+    )
+    # ✅ NEW: Dynamic target department/office from workflow roles
+    target_department = models.CharField(max_length=100, blank=True, default='dormitory')
+
+    items = models.JSONField(default=list, blank=True)  # [{"item": "Laptop", "quantity": 1, "description": "MacBook"}]
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft')
     dorm_note = models.TextField(blank=True)
-    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
-                                    related_name='signed_exit_passes')
+    approved_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True, blank=True,
+        related_name='signed_exit_passes'
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    def save(self, *args, **kwargs):
+        if self.target_department:
+            self.target_department = normalize_role(self.target_department)
+        else:
+            self.target_department = 'dormitory'
+        super().save(*args, **kwargs)
+
     def __str__(self):
-        return f"Exit Pass #{self.id} - {self.student.full_name()} ({self.status})"
+        return f"Exit Pass #{self.id} - {self.student.full_name()} ({self.target_department} / {self.status})"
 
 
-# ✅ NEW: NOTIFICATION MODEL
+# ✅ NOTIFICATION MODEL
 class Notification(models.Model):
     NOTIFICATION_TYPES = [
         ('info', 'Info'),
@@ -217,7 +235,7 @@ class Notification(models.Model):
         return f"Notification for {self.user.username} - {self.title}"
 
 
-# ✅ NEW: STUDENT DOCUMENT LOCKER
+# ✅ STUDENT DOCUMENT LOCKER
 class StudentDocument(models.Model):
     """
     Student-uploaded documents (cost-sharing forms, lost book receipts,
