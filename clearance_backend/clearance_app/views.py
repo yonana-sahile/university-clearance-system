@@ -328,7 +328,6 @@ def admin_workflow_steps(request):
         except (TypeError, ValueError):
             requested_order = len(steps) + 1
 
-        # ✅ Office Directory fields (all optional)
         new_step = WorkflowStep(
             name=name,
             role_required=role,
@@ -383,7 +382,6 @@ def admin_workflow_step_detail(request, pk):
             if 'is_active' in request.data:
                 step.is_active = bool(request.data.get('is_active'))
 
-            # ✅ Office Directory fields (all optional)
             if 'building' in request.data:
                 step.building = (request.data.get('building') or '').strip()
             if 'officer' in request.data:
@@ -497,7 +495,7 @@ def public_checklist(request):
 
 
 # ============================================================
-# PROPERTY EXIT PASS ENDPOINTS
+# DYNAMIC PROPERTY EXIT PASS ENDPOINTS
 # ============================================================
 
 @api_view(['GET', 'POST'])
@@ -506,7 +504,10 @@ def student_exit_pass(request):
     if normalize_role(request.user.role) != 'student':
         return Response({'detail': 'Only students can request exit passes.'}, status=403)
 
-    exit_pass, created = PropertyExitPass.objects.get_or_create(student=request.user)
+    exit_pass, created = PropertyExitPass.objects.get_or_create(
+        student=request.user,
+        defaults={'target_department': 'dormitory'}
+    )
 
     if request.method == 'GET':
         return Response(PropertyExitPassSerializer(exit_pass).data)
@@ -515,13 +516,21 @@ def student_exit_pass(request):
     if not items:
         return Response({'detail': 'You must add at least one item.'}, status=400)
 
+    # ✅ Dynamic target department (defaults to dormitory)
+    target = normalize_role(
+        request.data.get('target_department') or exit_pass.target_department or 'dormitory'
+    )
+
+    exit_pass.target_department = target
     exit_pass.items = items
     exit_pass.status = 'pending'
     exit_pass.dorm_note = ''
     exit_pass.save()
 
-    return Response({'message': 'Exit pass submitted for Dormitory validation.',
-                     'pass': PropertyExitPassSerializer(exit_pass).data})
+    return Response({
+        'message': 'Exit pass submitted for department validation.',
+        'pass': PropertyExitPassSerializer(exit_pass).data
+    })
 
 
 @api_view(['PATCH'])
@@ -538,23 +547,33 @@ def student_exit_pass_detail(request, pk):
     if not items:
         return Response({'detail': 'You must add at least one item.'}, status=400)
 
+    if request.data.get('target_department'):
+        exit_pass.target_department = normalize_role(request.data.get('target_department'))
+
     exit_pass.items = items
     exit_pass.status = 'pending'
     exit_pass.dorm_note = ''
     exit_pass.save()
 
-    return Response({'message': 'Property list resubmitted for review.',
-                     'pass': PropertyExitPassSerializer(exit_pass).data})
+    return Response({
+        'message': 'Property list resubmitted for review.',
+        'pass': PropertyExitPassSerializer(exit_pass).data
+    })
 
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def dorm_exit_passes(request):
     role = normalize_role(request.user.role)
-    if role not in ['dormitory', 'admin']:
-        return Response({'detail': 'Only Dormitory staff can view exit passes.'}, status=403)
+    if role == 'student':
+        return Response({'detail': 'Students cannot view the staff queue.'}, status=403)
 
     passes = PropertyExitPass.objects.filter(status='pending').order_by('-created_at')
+
+    if role != 'admin':
+        # ✅ Dynamic staff role: see passes targeted to their role (dormitory is default)
+        passes = passes.filter(target_department__iexact=role)
+
     return Response(PropertyExitPassSerializer(passes, many=True).data)
 
 
@@ -562,15 +581,20 @@ def dorm_exit_passes(request):
 @permission_classes([IsAuthenticated])
 def dorm_validate_exit_pass(request, pk):
     role = normalize_role(request.user.role)
-    if role not in ['dormitory', 'admin']:
-        return Response({'detail': 'Only Dormitory staff can validate exit passes.'}, status=403)
+    if role == 'student':
+        return Response({'detail': 'Students cannot validate exit passes.'}, status=403)
 
     exit_pass = PropertyExitPass.objects.filter(id=pk).first()
     if not exit_pass:
         return Response({'detail': 'Exit pass not found.'}, status=404)
 
+    target_role = normalize_role(exit_pass.target_department or 'dormitory')
+    if role != 'admin' and role != target_role:
+        return Response({'detail': 'This exit pass belongs to another office.'}, status=403)
+
     action = request.data.get('action')
     note = request.data.get('note', '')
+    office_label = (exit_pass.target_department or 'dormitory').replace('_', ' ').title()
 
     if action == 'approve':
         exit_pass.status = 'approved'
@@ -580,7 +604,7 @@ def dorm_validate_exit_pass(request, pk):
         Notification.objects.create(
             user=exit_pass.student,
             title="Property Exit Pass Approved ✅",
-            message="Your property list has been validated. You can now print your Exit Pass.",
+            message=f"Your property list has been validated by {office_label}. You can now print your Exit Pass.",
             type="success"
         )
     else:
@@ -590,15 +614,17 @@ def dorm_validate_exit_pass(request, pk):
         Notification.objects.create(
             user=exit_pass.student,
             title="Property Exit Pass Rejected ❌",
-            message=f"The Dorm Manager rejected your property list. Reason: {note}",
+            message=f"The {office_label} rejected your property list. Reason: {note}",
             type="error"
         )
 
     exit_pass.save()
 
     success_msg = "approved" if action == "approve" else "rejected"
-    return Response(
-        {'message': f'Exit pass {success_msg} successfully.', 'pass': PropertyExitPassSerializer(exit_pass).data})
+    return Response({
+        'message': f'Exit pass {success_msg} successfully.',
+        'pass': PropertyExitPassSerializer(exit_pass).data
+    })
 
 
 # ============================================================
