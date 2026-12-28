@@ -420,23 +420,46 @@ def admin_workflow_step_detail(request, pk):
 
 
 # ============================================================
-# PUBLIC TRACKING ENDPOINT
+# PUBLIC TRACKING ENDPOINT (supports ID number AND QR certificate ID)
 # ============================================================
 
 @api_view(['GET'])
 @permission_classes([AllowAny])
 def public_track(request):
-    id_number = request.query_params.get('id_number', '').strip()
-    if not id_number:
-        return Response({'found': False, 'message': 'ID required'}, status=400)
+    id_number = (request.query_params.get('id_number') or '').strip()
+    cert_query = (
+        request.query_params.get('id')
+        or request.query_params.get('certificate_id')
+        or ''
+    ).strip()
 
-    form = ClearanceForm.objects.filter(id_number__iexact=id_number).order_by('-created_at').first()
+    form = None
+
+    # ✅ Case 1: QR code reference e.g. MAU-CLR-2026-00001
+    candidate = cert_query or (id_number if id_number.upper().startswith('MAU-CLR-') else '')
+    if candidate:
+        parts = candidate.split('-')
+        try:
+            form_id = int(parts[-1])
+            form = ClearanceForm.objects.filter(id=form_id).first()
+        except (ValueError, IndexError):
+            form = None
+
+    # ✅ Case 2: Student ID number e.g. AAA1234
+    if not form and id_number:
+        form = ClearanceForm.objects.filter(
+            id_number__iexact=id_number
+        ).order_by('-created_at').first()
 
     if not form:
-        return Response({'found': False})
+        return Response({'found': False}, status=404)
+
+    cert_year = form.created_at.year if form.created_at else timezone.now().year
+    certificate_id = f"MAU-CLR-{cert_year}-{str(form.id).zfill(5)}"
 
     return Response({
         'found': True,
+        'certificate_id': certificate_id,
         'full_name': form.full_name,
         'id_number': form.id_number,
         'department_name': form.department_name,
@@ -516,7 +539,6 @@ def student_exit_pass(request):
     if not items:
         return Response({'detail': 'You must add at least one item.'}, status=400)
 
-    # ✅ Dynamic target department (defaults to dormitory)
     target = normalize_role(
         request.data.get('target_department') or exit_pass.target_department or 'dormitory'
     )
@@ -571,7 +593,6 @@ def dorm_exit_passes(request):
     passes = PropertyExitPass.objects.filter(status='pending').order_by('-created_at')
 
     if role != 'admin':
-        # ✅ Dynamic staff role: see passes targeted to their role (dormitory is default)
         passes = passes.filter(target_department__iexact=role)
 
     return Response(PropertyExitPassSerializer(passes, many=True).data)

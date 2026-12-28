@@ -18,7 +18,7 @@ import {
   SafetyCertificateOutlined,
   ArrowLeftOutlined,
 } from '@ant-design/icons';
-import { apiFetch } from '../../utils/api'; // ✅ IMPORT API
+import { apiFetch } from '../../utils/api';
 
 const { Title, Text } = Typography;
 
@@ -31,7 +31,9 @@ export const VerifyCertificatePage: React.FC = () => {
   const [foundForm, setFoundForm] = useState<any | null>(null);
   const [searched, setSearched] = useState(false);
 
+  // Auto-verify when URL has ?id=MAU-CLR-...
   useEffect(() => {
+    setInputCode(certIdParam);
     if (certIdParam) {
       handleSearch(certIdParam);
     }
@@ -39,13 +41,17 @@ export const VerifyCertificatePage: React.FC = () => {
   }, [certIdParam]);
 
   const handleSearch = async (codeToSearch: string) => {
-    if (!codeToSearch.trim()) return;
+    const code = codeToSearch.trim();
+    if (!code) return;
+
     setLoading(true);
     setSearched(true);
 
     try {
-      // ✅ FIXED: Query the real backend instead of using localStorage
-      const res = await apiFetch(`public/track?id_number=${encodeURIComponent(codeToSearch.trim())}`);
+      // ✅ Send both params so backend can match certificate ID OR student ID
+      const res = await apiFetch(
+        `public/track?id=${encodeURIComponent(code)}&id_number=${encodeURIComponent(code)}`
+      );
 
       if (res.found && res.status === 'Cleared by Registrar') {
         setFoundForm(res);
@@ -95,7 +101,7 @@ export const VerifyCertificatePage: React.FC = () => {
         <Space.Compact style={{ width: '100%', marginBottom: 28 }}>
           <Input
             size="large"
-            placeholder="Enter Certificate Reference ID or Student ID..."
+            placeholder="Enter Certificate Reference ID (MAU-CLR-...) or Student ID..."
             value={inputCode}
             onChange={(e) => setInputCode(e.target.value)}
             onPressEnter={() => handleSearch(inputCode)}
@@ -172,10 +178,10 @@ export const VerifyCertificatePage: React.FC = () => {
             >
               <div>
                 <Text type="secondary" style={{ fontSize: 12 }}>
-                  STUDENT FULL NAME
+                  CERTIFICATE REFERENCE
                 </Text>
-                <div style={{ fontWeight: 800, color: '#0f172a', fontSize: 16 }}>
-                  {foundForm.full_name}
+                <div style={{ fontWeight: 800, color: '#b45309', fontSize: 15 }}>
+                  {foundForm.certificate_id || '—'}
                 </div>
               </div>
               <div>
@@ -188,10 +194,26 @@ export const VerifyCertificatePage: React.FC = () => {
               </div>
               <div>
                 <Text type="secondary" style={{ fontSize: 12 }}>
+                  STUDENT FULL NAME
+                </Text>
+                <div style={{ fontWeight: 800, color: '#0f172a', fontSize: 16 }}>
+                  {foundForm.full_name}
+                </div>
+              </div>
+              <div>
+                <Text type="secondary" style={{ fontSize: 12 }}>
                   DEPARTMENT
                 </Text>
                 <div style={{ fontWeight: 600 }}>
                   {foundForm.department_name}
+                </div>
+              </div>
+              <div>
+                <Text type="secondary" style={{ fontSize: 12 }}>
+                  COLLEGE
+                </Text>
+                <div style={{ fontWeight: 600 }}>
+                  {foundForm.college || '—'}
                 </div>
               </div>
               <div>
@@ -208,7 +230,7 @@ export const VerifyCertificatePage: React.FC = () => {
               style={{ marginTop: 20, borderRadius: 10 }}
               type="success"
               showIcon
-              message="Registrar Verification Notice"
+              title="Registrar Verification Notice"
               description="This student record has been cryptographically confirmed cleared by all required Mekdela Amba University department offices."
             />
           </div>
