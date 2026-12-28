@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import {
   Card, Row, Col, Typography, Tag, Button, Progress, Steps, Alert, Modal, Tabs,
-  Table, Badge, Space, message, Spin, Tooltip, Input, Checkbox, Divider, Statistic, Avatar, Collapse, Form
+  Table, Badge, Space, message, Spin, Tooltip, Input, Checkbox, Divider, Statistic, Avatar, Collapse, Form, Select
 } from 'antd';
 import {
   CheckCircleOutlined, ClockCircleOutlined, CloseCircleOutlined, DownloadOutlined,
@@ -222,9 +222,41 @@ export default function StudentDashboard() {
     }
   };
 
+  // ✅ Dynamic office options for Property Exit Pass from active workflow steps
+  const exitPassOfficeOptions = (() => {
+    const opts = (workflow || [])
+      .filter((s) => s && s.is_active !== false)
+      .map((s) => {
+        const roleKey = normalizeRole(s.role_required);
+        if (!roleKey || roleKey === 'student' || roleKey === 'admin') return null;
+        return {
+          label: s.name || roleKey.replace(/_/g, ' ').toUpperCase(),
+          value: roleKey,
+        };
+      })
+      .filter(Boolean) as { label: string; value: string }[];
+
+    if (opts.length > 0) return opts;
+    return [{ label: 'Dormitory Proctor', value: 'dormitory' }];
+  })();
+
+  const defaultExitPassDept =
+    exitPassOfficeOptions.find((o) => o.value === 'dormitory')?.value ||
+    exitPassOfficeOptions[0]?.value ||
+    'dormitory';
+
+  const getExitPassOfficeLabel = (roleValue?: string) => {
+    const key = normalizeRole(roleValue || 'dormitory');
+    const found = exitPassOfficeOptions.find((o) => o.value === key);
+    if (found) return found.label;
+    const wf = workflow.find((s) => normalizeRole(s.role_required) === key);
+    return wf?.name || key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+  };
+
   const openExitPassModal = () => {
     if (exitPass && exitPass.status === 'rejected' && Array.isArray(exitPass.items)) {
       exitPassForm.setFieldsValue({
+        target_department: normalizeRole(exitPass.target_department || defaultExitPassDept),
         items: exitPass.items.map((i: any) => ({
           item: i.item,
           quantity: i.quantity,
@@ -233,7 +265,12 @@ export default function StudentDashboard() {
       });
     } else {
       exitPassForm.resetFields();
-      exitPassForm.setFieldsValue({ items: [{}] });
+      exitPassForm.setFieldsValue({
+        target_department: exitPass?.target_department
+          ? normalizeRole(exitPass.target_department)
+          : defaultExitPassDept,
+        items: [{}],
+      });
     }
     setIsExitPassModalOpen(true);
   };
@@ -247,6 +284,7 @@ export default function StudentDashboard() {
       await apiFetch(url, {
         method,
         body: JSON.stringify({
+          target_department: values.target_department || defaultExitPassDept,
           items: values.items,
           ...(isResubmit ? { status: 'pending', dorm_note: '' } : {}),
         }),
@@ -254,8 +292,8 @@ export default function StudentDashboard() {
 
       message.success(
         isResubmit
-          ? 'Property list resubmitted for Dormitory review.'
-          : 'Property list submitted to Dormitory for validation.'
+          ? 'Property list resubmitted for office review.'
+          : 'Property list submitted for validation.'
       );
       setIsExitPassModalOpen(false);
       exitPassForm.resetFields();
@@ -336,7 +374,7 @@ export default function StudentDashboard() {
     const dbItems = dynamicChecklist
       .filter((item: any) => normalizeRole(item.role) === role && item.is_active !== false)
       .map((item: any) => ({
-        key: `item_${item.id}`,
+        key: `item_${item.id}`,  // 🔑 matches GenericStaffPage checks[`item_${id}`]
         id: item.id,
         label: item.label,
         desc: item.description || '',
@@ -436,7 +474,7 @@ export default function StudentDashboard() {
               <Badge count={unreadCount} size="small" offset={[-4, 4]}>
                 <Button icon={<BellOutlined />} onClick={pollNotifications} style={{ borderRadius: 12, background: 'rgba(255, 255, 255, 0.1)', color: '#ffffff', border: '1px solid rgba(255, 255, 255, 0.2)', fontWeight: 600 }} />
               </Badge>
-              <Button icon={<ReloadOutlined />} onClick={() => { loadStudentForm(); loadDynamicChecklist(); }} loading={loading} style={{ borderRadius: 12, background: 'rgba(255, 255, 255, 0.1)', color: '#ffffff', border: '1px solid rgba(255, 255, 255, 0.2)', fontWeight: 600 }}>Refresh</Button>
+              <Button icon={<ReloadOutlined />} onClick={() => { loadStudentForm(); loadDynamicChecklist(); loadExitPass(); }} loading={loading} style={{ borderRadius: 12, background: 'rgba(255, 255, 255, 0.1)', color: '#ffffff', border: '1px solid rgba(255, 255, 255, 0.2)', fontWeight: 600 }}>Refresh</Button>
               <Button icon={<QrcodeOutlined />} onClick={() => setIsQRModalOpen(true)} style={{ borderRadius: 12, background: 'rgba(255, 255, 255, 0.1)', color: '#ffffff', border: '1px solid rgba(255, 255, 255, 0.2)', fontWeight: 600 }}>QR Pass</Button>
               <Button icon={<PrinterOutlined />} onClick={() => setIsSlipModalOpen(true)} style={{ borderRadius: 12, background: 'rgba(255, 255, 255, 0.1)', color: '#ffffff', border: '1px solid rgba(255, 255, 255, 0.2)', fontWeight: 600 }}>Clearance Slip</Button>
               <Button icon={<FileDoneOutlined />} onClick={() => setIsDossierOpen(true)} style={{ borderRadius: 12, background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', color: '#ffffff', border: 'none', fontWeight: 700, boxShadow: '0 4px 14px rgba(245, 158, 11, 0.4)' }}>Graduation Dossier (4-in-1)</Button>
@@ -673,8 +711,8 @@ export default function StudentDashboard() {
 
                 {exitPass && exitPass.status === 'rejected' && (
                   <Alert
-                    message="Property List Rejected by Dormitory"
-                    description={`Reason: ${exitPass.dorm_note || 'No reason provided. Contact the Dormitory office.'}`}
+                    message={`Property List Rejected by ${getExitPassOfficeLabel(exitPass.target_department)}`}
+                    description={`Reason: ${exitPass.dorm_note || 'No reason provided. Contact the office.'}`}
                     type="error"
                     showIcon
                     style={{ marginBottom: 20, borderRadius: 10 }}
@@ -697,20 +735,30 @@ export default function StudentDashboard() {
                             {(exitPass.status || 'draft').toUpperCase()}
                           </span>
                         </Title>
+
+                        {/* ✅ Dynamic target office label */}
+                        <Tag color="blue" style={{ marginTop: 6, borderRadius: 8 }}>
+                          Target Office: {getExitPassOfficeLabel(exitPass.target_department)}
+                        </Tag>
+
                         {exitPass.status === 'approved' && (
-                          <Text type="success">
-                            Validated by {exitPass.approved_by_name || 'Dormitory Manager'}
+                          <Text type="success" style={{ display: 'block', marginTop: 6 }}>
+                            Validated by {exitPass.approved_by_name || getExitPassOfficeLabel(exitPass.target_department)}
                           </Text>
                         )}
                         {exitPass.status === 'pending' && (
-                          <Text type="warning">Waiting for Dormitory Manager physical check.</Text>
+                          <Text type="warning" style={{ display: 'block', marginTop: 6 }}>
+                            Waiting for {getExitPassOfficeLabel(exitPass.target_department)} physical check.
+                          </Text>
                         )}
                         {exitPass.status === 'rejected' && (
-                          <Text type="danger">Fix the items below and resubmit for review.</Text>
+                          <Text type="danger" style={{ display: 'block', marginTop: 6 }}>
+                            Fix the items below and resubmit for review.
+                          </Text>
                         )}
                         {exitPass.dorm_note && exitPass.status !== 'rejected' && (
                           <Paragraph style={{ marginTop: 8, marginBottom: 0, fontStyle: 'italic', color: '#475569' }}>
-                            Dorm Note: {exitPass.dorm_note}
+                            Office Note: {exitPass.dorm_note}
                           </Paragraph>
                         )}
                       </div>
@@ -767,6 +815,7 @@ export default function StudentDashboard() {
       <ClearanceCertificateModal open={isCertificateOpen} onClose={() => setIsCertificateOpen(false)} form={form} />
       <ExitSurveyModal open={isExitSurveyOpen} onClose={() => setIsExitSurveyOpen(false)} onCompleted={() => { message.success('Exit survey recorded!'); setIsExitSurveyOpen(false); }} />
 
+      {/* ✅ PROPERTY EXIT PASS MODAL (with Dynamic Target Office Select) */}
       <Modal
         title={exitPass && exitPass.status === 'rejected' ? 'Fix & Resubmit Property List' : 'Register Property for Exit'}
         open={isExitPassModalOpen}
@@ -775,18 +824,33 @@ export default function StudentDashboard() {
           exitPassForm.resetFields();
         }}
         footer={null}
-        width={600}
+        width={640}
       >
         {exitPass && exitPass.status === 'rejected' && (
           <Alert
             message="Rejection Reason"
-            description={exitPass.dorm_note || 'Contact the Dormitory office for details.'}
+            description={exitPass.dorm_note || 'Contact the reviewing office for details.'}
             type="error"
             showIcon
             style={{ marginBottom: 16, borderRadius: 8 }}
           />
         )}
+
         <Form form={exitPassForm} layout="vertical" onFinish={handleSubmitExitPass} initialValues={{ items: [{}] }}>
+          {/* ✅ Dynamic Target Office / Department selector */}
+          <Form.Item
+            name="target_department"
+            label="Select Target University Office / Gate Check Office"
+            rules={[{ required: true, message: 'Please select target office' }]}
+          >
+            <Select
+              size="large"
+              style={{ borderRadius: 8 }}
+              options={exitPassOfficeOptions}
+              placeholder="Select office"
+            />
+          </Form.Item>
+
           <Form.List name="items">
             {(fields, { add, remove }) => (
               <>
@@ -812,8 +876,8 @@ export default function StudentDashboard() {
               </>
             )}
           </Form.List>
-          <Button type="primary" htmlType="submit" block size="large" style={{ background: '#f59e0b', border: 'none', marginTop: 16 }}>
-            {exitPass && exitPass.status === 'rejected' ? 'Resubmit to Dormitory' : 'Submit to Dormitory'}
+          <Button type="primary" htmlType="submit" block size="large" style={{ background: '#f59e0b', border: 'none', marginTop: 16, fontWeight: 700 }}>
+            {exitPass && exitPass.status === 'rejected' ? 'Resubmit to Office' : 'Submit to Office'}
           </Button>
         </Form>
       </Modal>
