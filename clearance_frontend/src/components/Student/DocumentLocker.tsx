@@ -1,26 +1,14 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
-  Card,
-  Table,
-  Tag,
-  Button,
-  Modal,
-  Typography,
-  Space,
-  Row,
-  Col,
-  Alert,
-  Select,
-  message,
+  Card, Table, Tag, Button, Modal, Typography, Space, Row, Col,
+  Alert, Select, Input, Upload, message, Popconfirm, Spin
 } from 'antd';
 import {
-  UploadOutlined,
-  FilePdfOutlined,
-  CheckCircleFilled,
-  ClockCircleOutlined,
-  DeleteOutlined,
-  EyeOutlined,
+  UploadOutlined, FilePdfOutlined, CheckCircleFilled,
+  ClockCircleOutlined, DeleteOutlined, EyeOutlined
 } from '@ant-design/icons';
+import type { UploadFile } from 'antd/es/upload/interface';
+import { apiFetch } from '../../utils/api';
 import type { User, ClearanceForm } from '../../types';
 
 const { Title, Text, Paragraph } = Typography;
@@ -31,81 +19,105 @@ interface DocumentLockerProps {
   form: ClearanceForm | null;
 }
 
-interface StoredDoc {
-  id: string;
-  name: string;
-  department: string;
-  uploadDate: string;
-  size: string;
-  type: string;
-  status: 'Verified' | 'Pending Review' | 'Needs Resubmission';
-  notes?: string;
-}
+const OFFICES = [
+  { label: '📚 Main Library', value: 'librarian' },
+  { label: '📄 Cost Sharing Office', value: 'cooperationsharing' },
+  { label: '🎓 Department Head', value: 'departmenthead' },
+  { label: '🏠 Dormitory Proctor', value: 'dormitory' },
+  { label: '🍱 Cafeteria Office', value: 'cafeteria' },
+  { label: '🛡️ Campus Police', value: 'campuspolice' },
+  { label: '🧠 Psychology / Counseling', value: 'psychology' },
+  { label: '⚽ Sport Officer', value: 'sport_officer' },
+  { label: '📜 DOP Coordinator', value: 'dopcordinator' },
+  { label: '🏛️ Student Affairs', value: 'studentaffairs' },
+  { label: '🎓 Registrar Office', value: 'registrar' },
+];
 
-export const DocumentLocker: React.FC<DocumentLockerProps> = () => {
-  const [docs, setDocs] = useState<StoredDoc[]>([
-    {
-      id: 'DOC-101',
-      name: 'Ministry_Cost_Sharing_Agreement_Signed.pdf',
-      department: 'Cost Sharing Office',
-      uploadDate: '2026-07-28',
-      size: '1.4 MB',
-      type: 'PDF',
-      status: 'Verified',
-      notes: 'Approved by Cost Sharing Officer',
-    },
-    {
-      id: 'DOC-102',
-      name: 'Library_Lost_Book_Payment_Receipt.pdf',
-      department: 'Main Library',
-      uploadDate: '2026-07-29',
-      size: '850 KB',
-      type: 'PDF',
-      status: 'Pending Review',
-      notes: 'Submitted for book refund verification',
-    },
-  ]);
+export const DocumentLocker: React.FC<DocumentLockerProps> = ({ user, form }) => {
+  const [docs, setDocs] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
 
   const [isUploadOpen, setIsUploadOpen] = useState(false);
-  const [selectedDept, setSelectedDept] = useState('Main Library');
+  const [uploading, setUploading] = useState(false);
+  const [selectedDept, setSelectedDept] = useState('librarian');
   const [docName, setDocName] = useState('');
-  const [previewDoc, setPreviewDoc] = useState<StoredDoc | null>(null);
+  const [fileList, setFileList] = useState<UploadFile[]>([]);
+  const [previewDoc, setPreviewDoc] = useState<any | null>(null);
 
-  const handleSimulatedUpload = () => {
+  const loadDocuments = async () => {
+    setLoading(true);
+    try {
+      const data = await apiFetch('student/documents');
+      setDocs(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      console.error(err);
+      message.error(err.message || 'Failed to load documents');
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadDocuments();
+  }, []);
+
+  const handleUpload = async () => {
     if (!docName.trim()) {
-      message.error('Please enter a document name or select a file.');
+      message.error('Please enter a document title/description.');
       return;
     }
 
-    const newDoc: StoredDoc = {
-      id: `DOC-${Math.floor(100 + Math.random() * 900)}`,
-      name: docName.endsWith('.pdf') ? docName : `${docName}.pdf`,
-      department: selectedDept,
-      uploadDate: new Date().toISOString().split('T')[0],
-      size: '1.2 MB',
-      type: 'PDF',
-      status: 'Pending Review',
-      notes: 'Awaiting officer inspection',
-    };
+    // ✅ Safe extraction of the selected file from Antd Upload
+    const fileObj = (fileList?.[0] as any)?.originFileObj || (fileList?.[0] as any);
+    if (!fileObj) {
+      message.error('Please choose a PDF, PNG, or JPEG file.');
+      return;
+    }
 
-    setDocs([newDoc, ...docs]);
-    setIsUploadOpen(false);
-    setDocName('');
-    message.success(
-      'Document uploaded to Digital Locker and attached to department queue!'
-    );
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('title', docName.trim());
+      fd.append('target_department', selectedDept);
+      fd.append('file', fileObj as File);
+
+      await apiFetch('student/documents', {
+        method: 'POST',
+        body: fd,
+      });
+
+      message.success('Document uploaded to Document Locker!');
+      setIsUploadOpen(false);
+      setDocName('');
+      setFileList([]);
+      loadDocuments();
+    } catch (err: any) {
+      message.error(err.message || 'Upload failed');
+    } finally {
+      setUploading(false);
+    }
   };
 
-  const handleDelete = (id: string) => {
-    setDocs(docs.filter((d) => d.id !== id));
-    message.info('Document removed from locker.');
+  const handleDelete = async (id: number) => {
+    try {
+      await apiFetch(`student/documents/${id}`, { method: 'DELETE' });
+      message.info('Document removed from locker.');
+      loadDocuments();
+    } catch (err: any) {
+      message.error(err.message || 'Failed to delete document');
+    }
+  };
+
+  const getOfficeLabel = (deptValue: string) => {
+    const found = OFFICES.find((o) => o.value === deptValue);
+    return found ? found.label : (deptValue || 'Unknown Office').replace(/_/g, ' ').toUpperCase();
   };
 
   const columns = [
     {
       title: 'Document Name',
-      dataIndex: 'name',
-      key: 'name',
+      dataIndex: 'title',
+      key: 'title',
       render: (text: string) => (
         <Space>
           <FilePdfOutlined style={{ color: '#ef4444', fontSize: 18 }} />
@@ -122,20 +134,22 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = () => {
     },
     {
       title: 'Target Department',
-      dataIndex: 'department',
-      key: 'department',
+      dataIndex: 'target_department',
+      key: 'target_department',
       render: (dept: string) => (
         <Tag color="blue" style={{ borderRadius: 6, fontWeight: 600 }}>
-          {dept}
+          {getOfficeLabel(dept)}
         </Tag>
       ),
     },
     {
       title: 'Upload Date',
-      dataIndex: 'uploadDate',
-      key: 'uploadDate',
+      dataIndex: 'uploaded_at',
+      key: 'uploaded_at',
       render: (d: string) => (
-        <Text style={{ color: '#64748b', fontSize: 12 }}>{d}</Text>
+        <Text style={{ color: '#64748b', fontSize: 12 }}>
+          {d ? new Date(d).toLocaleDateString() : '---'}
+        </Text>
       ),
     },
     {
@@ -143,12 +157,15 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = () => {
       dataIndex: 'status',
       key: 'status',
       render: (status: string) => {
-        if (status === 'Verified') {
+        if (status === 'verified') {
           return (
             <Tag color="success" icon={<CheckCircleFilled />}>
               Verified
             </Tag>
           );
+        }
+        if (status === 'rejected') {
+          return <Tag color="error">Rejected</Tag>;
         }
         return (
           <Tag color="warning" icon={<ClockCircleOutlined />}>
@@ -160,7 +177,7 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = () => {
     {
       title: 'Action',
       key: 'action',
-      render: (_: any, record: StoredDoc) => (
+      render: (_: any, record: any) => (
         <Space size={8}>
           <Button
             size="small"
@@ -170,13 +187,20 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = () => {
           >
             Preview
           </Button>
-          <Button
-            size="small"
-            danger
-            icon={<DeleteOutlined />}
-            onClick={() => handleDelete(record.id)}
-            style={{ borderRadius: 6 }}
-          />
+
+          <Popconfirm
+            title="Delete this document?"
+            onConfirm={() => handleDelete(record.id)}
+            disabled={record.status === 'verified'}
+          >
+            <Button
+              size="small"
+              danger
+              icon={<DeleteOutlined />}
+              disabled={record.status === 'verified'}
+              style={{ borderRadius: 6 }}
+            />
+          </Popconfirm>
         </Space>
       ),
     },
@@ -195,15 +219,10 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = () => {
       >
         <Row justify="space-between" align="middle">
           <Col xs={24} md={16}>
-            <Title
-              level={4}
-              style={{ color: '#ffffff', margin: 0, fontWeight: 800 }}
-            >
+            <Title level={4} style={{ color: '#ffffff', margin: 0, fontWeight: 800 }}>
               📁 Official Student Clearance Document Locker
             </Title>
-            <Paragraph
-              style={{ color: '#cbd5e1', margin: '6px 0 0 0', fontSize: 13 }}
-            >
+            <Paragraph style={{ color: '#cbd5e1', margin: '6px 0 0 0', fontSize: 13 }}>
               Upload signed cost-sharing forms, lost book receipts, proctor room
               keys return slips, or thesis approval forms directly for
               department officers.
@@ -229,28 +248,37 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = () => {
       </Card>
 
       <Card style={{ borderRadius: 20, borderColor: '#e2e8f0' }}>
-        <Table
-          dataSource={docs}
-          columns={columns}
-          rowKey="id"
-          pagination={false}
-        />
+        {loading ? (
+          <div style={{ textAlign: 'center', padding: 40 }}>
+            <Spin size="large" />
+          </div>
+        ) : (
+          <Table
+            dataSource={docs}
+            columns={columns}
+            rowKey="id"
+            pagination={{ pageSize: 6 }}
+            locale={{ emptyText: 'No documents uploaded yet.' }}
+          />
+        )}
       </Card>
 
+      {/* Upload Modal */}
       <Modal
         title="Upload Document to Department Clearance Queue"
         open={isUploadOpen}
-        onCancel={() => setIsUploadOpen(false)}
-        onOk={handleSimulatedUpload}
+        onCancel={() => {
+          setIsUploadOpen(false);
+          setDocName('');
+          setFileList([]);
+        }}
+        onOk={handleUpload}
         okText="Confirm & Upload"
+        confirmLoading={uploading}
         okButtonProps={{ style: { borderRadius: 8, background: '#2563eb' } }}
         cancelButtonProps={{ style: { borderRadius: 8 } }}
       >
-        <Space
-          direction="vertical"
-          style={{ width: '100%', marginTop: 12 }}
-          size={16}
-        >
+        <Space direction="vertical" style={{ width: '100%', marginTop: 12 }} size={16}>
           <div>
             <Text strong style={{ display: 'block', marginBottom: 6 }}>
               Select Target University Office:
@@ -260,13 +288,11 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = () => {
               value={selectedDept}
               onChange={setSelectedDept}
             >
-              <Option value="Main Library">📚 Main Library</Option>
-              <Option value="Cost Sharing Office">📄 Cost Sharing Office</Option>
-              <Option value="Department Head">🎓 Department Head</Option>
-              <Option value="Dormitory Proctor">🏠 Dormitory Proctor</Option>
-              <Option value="Cafeteria Office">🍱 Cafeteria Office</Option>
-              <Option value="Campus Police">🛡️ Campus Police</Option>
-              <Option value="Registrar Office">🏛️ Registrar Office</Option>
+              {OFFICES.map((o) => (
+                <Option key={o.value} value={o.value}>
+                  {o.label}
+                </Option>
+              ))}
             </Select>
           </div>
 
@@ -274,19 +300,40 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = () => {
             <Text strong style={{ display: 'block', marginBottom: 6 }}>
               Document Title / Description:
             </Text>
-            <input
-              type="text"
-              className="ant-input"
+            <Input
               placeholder="e.g. Cost_Sharing_Agreement_Signed.pdf"
               value={docName}
               onChange={(e) => setDocName(e.target.value)}
-              style={{
-                width: '100%',
-                padding: '8px 12px',
-                borderRadius: 8,
-                border: '1px solid #d9d9d9',
-              }}
             />
+          </div>
+
+          <div>
+            <Text strong style={{ display: 'block', marginBottom: 6 }}>
+              Choose File (PDF, PNG, JPEG):
+            </Text>
+            <Upload
+              beforeUpload={(file) => {
+                const isAllowed =
+                  file.type === 'application/pdf' ||
+                  file.type === 'image/png' ||
+                  file.type === 'image/jpeg';
+                if (!isAllowed) {
+                  message.error('Only PDF, PNG, or JPEG allowed!');
+                  return Upload.LIST_IGNORE;
+                }
+                if (file.size > 10 * 1024 * 1024) {
+                  message.error('File must be under 10MB!');
+                  return Upload.LIST_IGNORE;
+                }
+                setFileList([file]);
+                return false; // prevent auto upload
+              }}
+              fileList={fileList}
+              onRemove={() => setFileList([])}
+              maxCount={1}
+            >
+              <Button icon={<UploadOutlined />}>Select File</Button>
+            </Upload>
           </div>
 
           <Alert
@@ -299,33 +346,36 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = () => {
         </Space>
       </Modal>
 
+      {/* Preview Modal */}
       <Modal
-        title={`Preview: ${previewDoc?.name}`}
+        title={`Preview: ${previewDoc?.title || 'Document'}`}
         open={!!previewDoc}
         onCancel={() => setPreviewDoc(null)}
         footer={[
-          <Button
-            key="close"
-            onClick={() => setPreviewDoc(null)}
-            style={{ borderRadius: 8 }}
-          >
+          previewDoc?.file_url && (
+            <Button
+              key="download"
+              type="primary"
+              onClick={() => window.open(previewDoc.file_url, '_blank')}
+              style={{ borderRadius: 8 }}
+            >
+              Open / Download File
+            </Button>
+          ),
+          <Button key="close" onClick={() => setPreviewDoc(null)} style={{ borderRadius: 8 }}>
             Close
           </Button>,
         ]}
       >
         {previewDoc && (
           <div style={{ textAlign: 'center', padding: '20px 0' }}>
-            <FilePdfOutlined
-              style={{ fontSize: 64, color: '#ef4444', marginBottom: 12 }}
-            />
-            <Title level={5}>{previewDoc.name}</Title>
-            <Tag color="blue">{previewDoc.department}</Tag>
-            <Paragraph
-              style={{ marginTop: 16, color: '#64748b', fontSize: 13 }}
-            >
+            <FilePdfOutlined style={{ fontSize: 64, color: '#ef4444', marginBottom: 12 }} />
+            <Title level={5}>{previewDoc.title}</Title>
+            <Tag color="blue">{getOfficeLabel(previewDoc.target_department)}</Tag>
+            <Paragraph style={{ marginTop: 16, color: '#64748b', fontSize: 13 }}>
               Status: <strong>{previewDoc.status}</strong>
               <br />
-              Note: {previewDoc.notes}
+              Uploaded: {previewDoc.uploaded_at ? new Date(previewDoc.uploaded_at).toLocaleString() : '---'}
             </Paragraph>
           </div>
         )}
