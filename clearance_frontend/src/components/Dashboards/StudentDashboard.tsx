@@ -277,7 +277,6 @@ export default function StudentDashboard() {
     const isApproved = !!approval;
     const isCurrent = form?.current_step?.id === step.id;
 
-    // Fallback phone per role (used when admin hasn't set step.phone)
     let fallbackPhone = '+251 33 221 4000';
     if (roleKey === 'departmenthead') fallbackPhone = '+251 33 221 4050';
     if (roleKey === 'librarian') fallbackPhone = '+251 33 221 4051';
@@ -290,7 +289,6 @@ export default function StudentDashboard() {
     if (roleKey === 'studentaffairs') fallbackPhone = '+251 33 221 4058';
     if (roleKey === 'dormitory') fallbackPhone = '+251 33 221 4059';
 
-    // Use admin-set phone if present; otherwise fall back to role default
     const phone = (step as any).phone || fallbackPhone;
 
     return {
@@ -299,7 +297,6 @@ export default function StudentDashboard() {
       title: `${step.order}. ${step.name}`,
       office: step.name,
       phone,
-      // ✅ NEW: Office Directory fields from WorkflowStep
       building: (step as any).building || '',
       officer: (step as any).officer || '',
       email: (step as any).email || '',
@@ -339,7 +336,7 @@ export default function StudentDashboard() {
     const dbItems = dynamicChecklist
       .filter((item: any) => normalizeRole(item.role) === role && item.is_active !== false)
       .map((item: any) => ({
-        key: `item_${item.id}`,  // 🔑 matches GenericStaffPage checks[`item_${id}`]
+        key: `item_${item.id}`,
         id: item.id,
         label: item.label,
         desc: item.description || '',
@@ -350,7 +347,6 @@ export default function StudentDashboard() {
       return;
     }
 
-    // Fallback to hardcoded data only if staff hasn't added custom items yet
     const fallbackKey = role === 'sport_officer' ? 'sportmaster' : role;
     const fallback = PRE_CLEARANCE_DATA[fallbackKey]?.items || [];
     checklistByRole[role] = fallback.map((i) => ({
@@ -516,7 +512,6 @@ export default function StudentDashboard() {
                               <strong>Officer Note:</strong> {stage.note}
                               {stage.approvedBy && <div style={{ marginTop: 4, fontSize: 10, color: '#64748b' }}>Signed by: {stage.approvedBy}</div>}
                             </div>
-                            {/* ✅ NEW: show building + hours from workflow step if admin set them */}
                             {(stage.building || stage.hours) && (
                               <div style={{ fontSize: 11, color: '#475569', marginBottom: 8, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
                                 {stage.building && <span>📍 {stage.building}</span>}
@@ -652,7 +647,7 @@ export default function StudentDashboard() {
           {
             key: 'queue',
             label: <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}><ClockCircleOutlined style={{ color: '#10b981' }} /> Office Queues</span>,
-            children: <OfficeQueueBookingSection user={user} form={form} />
+            children: <OfficeQueueBookingSection user={user} form={form} workflow={workflow} />
           },
           {
             key: 'exitpass',
@@ -840,7 +835,6 @@ export default function StudentDashboard() {
         </div>
       </Modal>
 
-      {/* ✅ Office Directory now receives workflow so it can render dynamic office info */}
       <OfficeDirectoryModal
         open={isOfficeModalOpen}
         onClose={() => setIsOfficeModalOpen(false)}
