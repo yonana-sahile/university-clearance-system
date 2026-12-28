@@ -2,7 +2,7 @@ from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from django.contrib.auth import authenticate
 from django.utils import timezone
-from .models import User, College, Department, Building
+from .models import User, College, Department, Building, normalize_role
 
 
 class CollegeSerializer(serializers.ModelSerializer):
@@ -128,7 +128,7 @@ class LoginSerializer(serializers.Serializer):
         # 🚨 CRITICAL SECURITY FIX: Generic error message
         # Never reveal that the password was correct but the role was wrong.
         # This prevents hackers from figuring out valid credentials.
-        if selected_role and user.role != selected_role:
+        if selected_role and normalize_role(user.role) != normalize_role(selected_role):
             raise AuthenticationFailed('Incorrect username or password.')
 
         attrs['user'] = user
