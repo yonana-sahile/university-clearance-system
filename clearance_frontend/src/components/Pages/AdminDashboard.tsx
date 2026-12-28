@@ -10,7 +10,7 @@ import {
   BankOutlined, ApartmentOutlined, TeamOutlined, CheckCircleOutlined,
   UserOutlined, DatabaseOutlined, SafetyCertificateOutlined,
   SafetyOutlined, FileTextOutlined, SettingOutlined,
-  ArrowUpOutlined, ArrowDownOutlined
+  ArrowUpOutlined, ArrowDownOutlined, EnvironmentOutlined
 } from '@ant-design/icons';
 import { apiFetch } from '../../utils/api';
 import type { ValidStudentCSV } from '../../types';
@@ -108,6 +108,11 @@ export default function AdminDashboard() {
   const [colleges, setColleges] = useState<any[]>([]);
   const [departments, setDepartments] = useState<any[]>([]);
   const [workflowSteps, setWorkflowSteps] = useState<any[]>([]);
+
+  // ✅ NEW: Edit-workflow-step modal state (Office Directory / Map Pin)
+  const [isEditStepOpen, setIsEditStepOpen] = useState(false);
+  const [editingStep, setEditingStep] = useState<any | null>(null);
+  const [stepEditForm] = Form.useForm();
 
   // ✅ GLOBAL PORTAL STATE
   const [clearanceReleased, setClearanceReleased] = useState<boolean>(false);
@@ -264,6 +269,41 @@ export default function AdminDashboard() {
       message.success('Workflow order updated!');
     } catch (err: any) {
       message.error(err.message || 'Failed to reorder workflow');
+    }
+  };
+
+  // ✅ NEW: Office Directory / Map Pin edit handlers
+  const openEditStep = (step: any) => {
+    setEditingStep(step);
+    stepEditForm.setFieldsValue({
+      name: step.name,
+      role_required: step.role_required,
+      order: step.order,
+      building: step.building || '',
+      officer: step.officer || '',
+      phone: step.phone || '',
+      email: step.email || '',
+      hours: step.hours || 'Mon - Fri: 8:30 AM - 5:00 PM',
+      requirements: step.requirements || '',
+      lat: step.lat ?? '',
+      lng: step.lng ?? '',
+    });
+    setIsEditStepOpen(true);
+  };
+
+  const handleUpdateWorkflowStep = async (values: any) => {
+    if (!editingStep) return;
+    try {
+      await apiFetch(`admin/workflow/${editingStep.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify(values),
+      });
+      message.success('Workflow office & map location updated!');
+      setIsEditStepOpen(false);
+      setEditingStep(null);
+      loadAcademics();
+    } catch (err: any) {
+      message.error(err.message || 'Failed to update workflow step');
     }
   };
 
@@ -961,7 +1001,7 @@ export default function AdminDashboard() {
                   <div>
                     <Alert
                       message="Dynamic Workflow Engine"
-                      description="Add, remove, or reorder clearance steps. The backend automatically routes students through these steps in the order shown. Leave Order empty to append to the end."
+                      description="Add, remove, or reorder clearance steps. The backend automatically routes students through these steps in the order shown. Leave Order empty to append to the end. Use the map-pin button on any row to set office details (building, officer, phone, email, hours, map coordinates)."
                       type="info"
                       showIcon
                       style={{ marginBottom: 20, borderRadius: 8 }}
@@ -1017,9 +1057,17 @@ export default function AdminDashboard() {
                         { title: 'Step Name', dataIndex: 'name', render: (n: string) => <Text strong>{n}</Text> },
                         { title: 'Required Role', dataIndex: 'role_required', render: (r: string) => <Tag color="purple">{r}</Tag> },
                         {
-                          title: '', width: 140, align: 'right' as const,
+                          title: '', width: 200, align: 'right' as const,
                           render: (_: any, r: any, index: number) => (
                             <Space size={4}>
+                              <Tooltip title="Edit Office Details & Map Pin">
+                                <Button
+                                  size="small"
+                                  icon={<EnvironmentOutlined />}
+                                  onClick={() => openEditStep(r)}
+                                  style={{ borderRadius: 6 }}
+                                />
+                              </Tooltip>
                               <Button
                                 size="small"
                                 icon={<ArrowUpOutlined />}
@@ -1045,6 +1093,112 @@ export default function AdminDashboard() {
               },
             ]}
           />
+        </Modal>
+
+        {/* ─── ✅ EDIT WORKFLOW STEP / MAP PIN MODAL ───────────── */}
+        <Modal
+          title={
+            <Space>
+              <EnvironmentOutlined style={{ color: THEME.primary }} />
+              <span>Edit Office Info & Map Coordinates</span>
+            </Space>
+          }
+          open={isEditStepOpen}
+          onCancel={() => {
+            setIsEditStepOpen(false);
+            setEditingStep(null);
+          }}
+          footer={null}
+          width={640}
+          forceRender
+        >
+          <Form form={stepEditForm} layout="vertical" onFinish={handleUpdateWorkflowStep} style={{ marginTop: 12 }}>
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item name="name" label="Office / Step Name" rules={[{ required: true }]}>
+                  <Input size="large" style={{ borderRadius: 8 }} />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name="role_required" label="Required Role" rules={[{ required: true }]}>
+                  <Input size="large" style={{ borderRadius: 8 }} />
+                </Form.Item>
+              </Col>
+            </Row>
+
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item name="order" label="Order">
+                  <Input type="number" size="large" style={{ borderRadius: 8 }} />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name="building" label="Building / Room">
+                  <Input placeholder="e.g. Main Library Complex" size="large" style={{ borderRadius: 8 }} />
+                </Form.Item>
+              </Col>
+            </Row>
+
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item name="officer" label="Officer In-Charge">
+                  <Input placeholder="e.g. Mulugeta Yilma" size="large" style={{ borderRadius: 8 }} />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name="hours" label="Office Hours">
+                  <Input placeholder="Mon - Fri: 8:30 AM - 5:00 PM" size="large" style={{ borderRadius: 8 }} />
+                </Form.Item>
+              </Col>
+            </Row>
+
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item name="phone" label="Phone">
+                  <Input placeholder="+251 58 111 2000" size="large" style={{ borderRadius: 8 }} />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name="email" label="Email">
+                  <Input placeholder="office@mau.edu.et" size="large" style={{ borderRadius: 8 }} />
+                </Form.Item>
+              </Col>
+            </Row>
+
+            <Form.Item name="requirements" label="Clearance Requirements">
+              <Input.TextArea rows={2} placeholder="What students must bring/return..." style={{ borderRadius: 8 }} />
+            </Form.Item>
+
+            <Row gutter={16}>
+              <Col span={12}>
+                <Form.Item name="lat" label="Latitude (Map Pin)">
+                  <Input type="number" step="any" placeholder="e.g. 10.98426" size="large" style={{ borderRadius: 8 }} />
+                </Form.Item>
+              </Col>
+              <Col span={12}>
+                <Form.Item name="lng" label="Longitude (Map Pin)">
+                  <Input type="number" step="any" placeholder="e.g. 39.26238" size="large" style={{ borderRadius: 8 }} />
+                </Form.Item>
+              </Col>
+            </Row>
+
+            <Button
+              type="primary"
+              htmlType="submit"
+              block
+              size="large"
+              style={{
+                height: 46,
+                borderRadius: 10,
+                marginTop: 8,
+                fontWeight: 600,
+                background: `linear-gradient(135deg, ${THEME.primary} 0%, ${THEME.primaryDark} 100%)`,
+                border: 'none',
+              }}
+            >
+              Save Office & Map Location
+            </Button>
+          </Form>
         </Modal>
       </div>
     </div>
