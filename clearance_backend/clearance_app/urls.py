@@ -23,4 +23,10 @@ urlpatterns = [
     path('dorm/exit-passes', views.dorm_exit_passes),
     path('dorm/exit-passes/<int:pk>/validate', views.dorm_validate_exit_pass),
     path('student/notifications', views.student_notifications),
+
+    # ✅ NEW: Document Locker endpoints
+    path('student/documents', views.student_documents),
+    path('student/documents/<int:pk>', views.student_document_detail),
+    path('staff/documents', views.staff_documents),
+    path('staff/documents/<int:pk>/action', views.staff_document_action),
 ]
