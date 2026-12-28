@@ -9,7 +9,7 @@ import {
   WarningOutlined,
   FileDoneOutlined,
   CheckCircleOutlined,
-  CloseCircleOutlined,   // ✅ NEW: needed for Reject button icon
+  CloseCircleOutlined,
 } from '@ant-design/icons';
 import { apiFetch } from '../../utils/api';
 import type { ClearanceForm, Building, PropertyExitPass } from '../../types';
@@ -24,8 +24,8 @@ export default function DormitoryPage() {
   const [selectedBuilding, setSelectedBuilding] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
-  const [approving, setApproving] = useState<number | null>(null);          // room inspection
-  const [validatingPassId, setValidatingPassId] = useState<number | null>(null); // ✅ NEW: isolated state for exit passes
+  const [approving, setApproving] = useState<number | null>(null);
+  const [validatingPassId, setValidatingPassId] = useState<number | null>(null);
 
   // ✅ Dynamic checklist items for this staff member
   const [staffChecklist, setStaffChecklist] = useState<any[]>([]);
@@ -137,7 +137,6 @@ export default function DormitoryPage() {
   const handleValidatePass = async (action: 'approve' | 'reject') => {
     if (!selectedPass) return;
 
-    // ✅ Force the manager to type a reason when rejecting
     if (action === 'reject' && !passNote.trim()) {
       message.warning('You must provide a reason for rejection so the student can fix it.');
       return;
@@ -149,7 +148,6 @@ export default function DormitoryPage() {
         method: 'POST',
         body: JSON.stringify({ action, note: passNote }),
       });
-      // ✅ Fixed toast (was "rejectd")
       message.success(
         `Property pass ${action === 'approve' ? 'approved' : 'rejected'} successfully.`
       );
@@ -163,7 +161,6 @@ export default function DormitoryPage() {
     }
   };
 
-  // ✅ Centralized open — always clears any stale note from a previous student
   const openPassModal = (pass: PropertyExitPass) => {
     setSelectedPass(pass);
     setPassNote('');
@@ -339,10 +336,18 @@ export default function DormitoryPage() {
                       )
                     },
                     {
+                      title: 'Target Office',
+                      dataIndex: 'target_department',
+                      key: 'target_department',
+                      render: (d: string) => (
+                        <Tag color="blue">{(d || 'dormitory').replace(/_/g, ' ').toUpperCase()}</Tag>
+                      )
+                    },
+                    {
                       title: 'Items Count',
                       key: 'items',
                       render: (_: any, r: any) => (
-                        <Tag color="blue">{r.items?.length ?? 0} Items</Tag>
+                        <Tag color="gold">{r.items?.length ?? 0} Items</Tag>
                       )
                     },
                     {
@@ -352,6 +357,7 @@ export default function DormitoryPage() {
                         <Button
                           type="primary"
                           size="small"
+                          icon={<FileDoneOutlined />}
                           onClick={() => openPassModal(r)}
                           style={{ background: '#10b981', border: 'none' }}
                         >
@@ -435,6 +441,14 @@ export default function DormitoryPage() {
         <Paragraph type="secondary">
           Physically verify the student has these exact items. If items are missing or suspicious, reject with a reason.
         </Paragraph>
+
+        {/* ✅ NEW: show target office inside modal too */}
+        <div style={{ marginBottom: 12 }}>
+          <Text strong>Target Office: </Text>
+          <Tag color="blue">
+            {(selectedPass?.target_department || 'dormitory').replace(/_/g, ' ').toUpperCase()}
+          </Tag>
+        </div>
 
         <ul style={{
           background: '#f8fafc',
