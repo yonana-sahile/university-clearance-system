@@ -35,6 +35,9 @@ export const GraduationDossierModal: React.FC<DossierProps> = ({
 
   const totalOffices = stages.length;
 
+  // ✅ Dynamic verification URL (works on localhost and Vercel)
+  const verifyUrl = `${window.location.origin}/verify-certificate?id=${certificateId}`;
+
   const handlePrint = () => {
     window.print();
   };
@@ -89,8 +92,12 @@ export const GraduationDossierModal: React.FC<DossierProps> = ({
             }}
           >
             <img
-              src="/images/MAU.jpg"
+              src="/mau_logo.jpg"
               alt="MAU"
+              onError={(e) => {
+                (e.target as HTMLImageElement).src =
+                  'https://via.placeholder.com/60x60/1e3a8a/ffffff?text=MAU';
+              }}
               style={{
                 width: 60,
                 height: 60,
@@ -169,7 +176,6 @@ export const GraduationDossierModal: React.FC<DossierProps> = ({
             </div>
             ID Number:{' '}
             <strong>{user?.id_number || form.id_number || '—'}</strong> •{' '}
-            {/* ✅ DYNAMIC: Replaced hardcoded College/Dept */}
             {form.college} • {form.department_name}
             <br />
             has satisfactorily surrendered all property, fulfilled academic
@@ -186,10 +192,8 @@ export const GraduationDossierModal: React.FC<DossierProps> = ({
             }}
           >
             <Col span={7} style={{ textAlign: 'left' }}>
-              <QRCodeSVG
-                value={`https://mau.edu.et/verify-certificate?id=${certificateId}`}
-                size={75}
-              />
+              {/* ✅ Dynamic QR URL */}
+              <QRCodeSVG value={verifyUrl} size={75} />
               <div
                 style={{ fontSize: 10, color: '#64748b', marginTop: 4 }}
               >
@@ -256,7 +260,6 @@ export const GraduationDossierModal: React.FC<DossierProps> = ({
               <div
                 style={{ fontWeight: 800, fontSize: 15, color: '#0f172a' }}
               >
-                {/* ✅ DYNAMIC: Use totalOffices instead of hardcoded "11" */}
                 {totalOffices}-OFFICE CLEARANCE SUMMARY SHEET
               </div>
               <div style={{ fontSize: 11, color: '#64748b' }}>
@@ -280,11 +283,9 @@ export const GraduationDossierModal: React.FC<DossierProps> = ({
               <strong>Email:</strong> {user?.email || '—'}
             </Col>
             <Col span={12}>
-              {/* ✅ DYNAMIC: Use form data */}
               <strong>Department:</strong> {form.department_name}
             </Col>
             <Col span={12}>
-              {/* ✅ DYNAMIC: Use form data */}
               <strong>Program:</strong> {form.program_level}
             </Col>
           </Row>

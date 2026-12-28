@@ -14,12 +14,14 @@ interface CertificateProps {
   open: boolean;
   onClose: () => void;
   form: ClearanceForm | null;
+  stages?: any[]; // ✅ optional dynamic stages prop
 }
 
 export const ClearanceCertificateModal: React.FC<CertificateProps> = ({
   open,
   onClose,
   form,
+  stages,
 }) => {
   const printRef = useRef<HTMLDivElement>(null);
 
@@ -31,6 +33,9 @@ export const ClearanceCertificateModal: React.FC<CertificateProps> = ({
   const handlePrint = () => {
     window.print();
   };
+
+  const clearedCount = stages?.filter((s) => s.approved).length ?? stages?.length ?? 0;
+  const totalCount = stages?.length ?? 0;
 
   return (
     <Modal
@@ -96,8 +101,12 @@ export const ClearanceCertificateModal: React.FC<CertificateProps> = ({
           {/* LOGO & UNIVERSITY NAME */}
           <div style={{ textAlign: 'center', marginBottom: 16 }}>
             <img
-              src="/images/MAU.jpg"
+              src="/mau_logo.jpg"
               alt="Mekdela Amba University Crest"
+              onError={(e) => {
+                (e.target as HTMLImageElement).src =
+                  'https://via.placeholder.com/90x90/1e3a8a/ffffff?text=MAU';
+              }}
               style={{
                 width: 90,
                 height: 90,
@@ -190,9 +199,17 @@ export const ClearanceCertificateModal: React.FC<CertificateProps> = ({
               {form.program_level} ({form.enrollment_type})
             </strong>
             <br />
-            has successfully fulfilled and cleared all academic, library,
-            financial, dormitory, cafeteria, sports, and administrative
-            obligations to Mekdela Amba University.
+            has successfully fulfilled and cleared all required academic, financial,
+            and administrative obligations to Mekdela Amba University
+            {totalCount > 0 ? (
+              <>
+                {' '}
+                across all <strong>{totalCount}</strong> workflow offices
+                {clearedCount === totalCount ? ' (100% Cleared)' : ''}.
+              </>
+            ) : (
+              '.'
+            )}
           </Paragraph>
 
           <div
@@ -207,8 +224,7 @@ export const ClearanceCertificateModal: React.FC<CertificateProps> = ({
             }}
           >
             <Text style={{ color: '#166534', fontWeight: 700, fontSize: 14 }}>
-              ✅ STATUS: FULLY CLEARED & APPROVED FOR GRADUATION / TRANSCRIPT
-              ISSUANCE
+              ✅ STATUS: FULLY CLEARED & APPROVED FOR GRADUATION / TRANSCRIPT ISSUANCE
             </Text>
           </div>
 
