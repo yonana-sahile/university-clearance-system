@@ -1,12 +1,12 @@
-import requests
 import json
+import requests
 from django.conf import settings
+from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.http import HttpResponse
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
-from django.utils import timezone
 
 from .models import PaymentMethod, PaymentRecord, DueRecord
 from .serializers import (
@@ -19,29 +19,34 @@ from accounts.models import normalize_role
 # HELPERS
 # ============================================================
 
-def _clean_et_phone(phone):
-    """Return a valid Ethiopian local phone format: 09XXXXXXXX or 07XXXXXXXX"""
+def _clean_chapa_key():
+    """Remove accidental spaces/quotes from Render environment variable."""
+    key = getattr(settings, 'CHAPA_SECRET_KEY', '') or ''
+    return key.strip().strip('"').strip("'")
+
+
+def _clean_et_phone_intl(phone):
+    """
+    Chapa v2 expects international phone format: +2519XXXXXXXX.
+    """
     if not phone:
-        return '0900000000'
+        return '+251900000000'
 
     p = str(phone).strip().replace(' ', '').replace('-', '')
 
     if p.startswith('+251'):
-        p = '0' + p[4:]
+        p = p[4:]
     elif p.startswith('251'):
-        p = '0' + p[3:]
+        p = p[3:]
+    elif p.startswith('0'):
+        p = p[1:]
 
-    # keep digits only
     p = ''.join(ch for ch in p if ch.isdigit())
 
-    # if user saved 9XXXXXXXX (missing leading 0)
     if len(p) == 9 and p.startswith(('9', '7')):
-        p = '0' + p
+        return f'+251{p}'
 
-    if len(p) == 10 and p.startswith(('09', '07')):
-        return p
-
-    return '0900000000'
+    return '+251900000000'
 
 
 def _clean_email(email):
@@ -51,9 +56,6 @@ def _clean_email(email):
 
 
 def _frontend_base_url(request):
-    """
-    Resolve the frontend URL so Chapa return_url works on localhost AND Vercel.
-    """
     origin = request.headers.get('Origin') or request.headers.get('Referer')
     if origin:
         return origin.split('/payment')[0].rstrip('/')
@@ -61,14 +63,13 @@ def _frontend_base_url(request):
 
 
 def _backend_base_url(request):
-    """Build backend https URL for Chapa callback/webhook."""
     proto = request.headers.get('X-Forwarded-Proto') or request.scheme or 'https'
     host = request.get_host()
     return f"{proto}://{host}".rstrip('/')
 
 
 # ============================================================
-# PAYMENT METHODS / MANUAL PAYMENTS
+# PAYMENT METHODS / MANUAL PAYMENTS (UNCHANGED)
 # ============================================================
 
 @api_view(['GET'])
@@ -196,137 +197,186 @@ def verify_payment(request, payment_id):
 
 
 # ============================================================
-# CHAPA AUTOMATED PAYMENT (ROBUST)
+# CHAPA API V2 HOSTED CHECKOUT
 # ============================================================
 
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def initiate_chapa_payment(request):
-    """Creates a Chapa checkout URL and redirects the student."""
+    """
+    Chapa API v2 hosted checkout.
+    Requires a CHAPA_TEST_PRIV_... (or CHAPA_LIVE_PRIV_...) key
+    from dashboard.chapa.global.
+    """
 
-    # 1. Validate amount
+    # 1. Validate amount (user sends ETB, e.g. 350)
     try:
-        amount_val = float(request.data.get('amount') or 0)
+        amount_etb = float(request.data.get('amount') or 0)
     except (TypeError, ValueError):
         return Response({'detail': 'Invalid amount value.'}, status=400)
 
-    if amount_val <= 0:
+    if amount_etb <= 0:
         return Response({'detail': 'Amount must be greater than 0.'}, status=400)
 
-    amount_str = f"{amount_val:.2f}"
+    # ✅ Chapa v2 expects integer cents: 350 ETB -> 35000
+    amount_cents = int(round(amount_etb * 100))
 
     # 2. Normalize dynamic department
     department = normalize_role(request.data.get('department_type') or 'librarian')
 
-    # 3. Validate Chapa secret key
-    secret_key = getattr(settings, 'CHAPA_SECRET_KEY', '') or ''
-    if not secret_key.strip():
+    # 3. Validate secret key
+    secret_key = _clean_chapa_key()
+    if not secret_key:
         return Response(
             {'detail': 'Chapa is not configured. Set CHAPA_SECRET_KEY in backend environment.'},
             status=400
         )
 
-    # 4. Unique tx_ref
-    tx_ref = f"MAU-CLR-{request.user.id_number or request.user.id}-{int(timezone.now().timestamp())}"
+    if not secret_key.startswith(('CHAPA_TEST_', 'CHAPA_LIVE_')):
+        return Response(
+            {
+                'detail': (
+                    'CHAPA_SECRET_KEY is not a Chapa v2 key. '
+                    'Use CHAPA_TEST_PRIV_... from dashboard.chapa.global.'
+                )
+            },
+            status=400
+        )
 
-    # 5. URLs
+    # 4. Unique merchant reference (max 20 chars in v2)
+    ref_base = (request.user.id_number or str(request.user.id))[-8:]
+    merchant_reference = f"MAU{ref_base}{int(timezone.now().timestamp())}"[:20]
+
+    # 5. Idempotency key required by v2
+    idempotency_key = f"idem-{merchant_reference}"
+
     return_url = f"{_frontend_base_url(request)}/payment"
     callback_url = f"{_backend_base_url(request)}/api/payment/webhook/chapa"
 
     headers = {
         "Authorization": f"Bearer {secret_key}",
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
+        "Idempotency-Key": idempotency_key,
     }
 
     payload = {
-        "amount": amount_str,
+        "amount": amount_cents,
         "currency": "ETB",
-        "email": _clean_email(request.user.email),
-        "first_name": (request.user.first_name or "Student").strip()[:50],
-        "last_name": (request.user.last_name or "User").strip()[:50],
-        "phone_number": _clean_et_phone(request.user.phone),
-        "tx_ref": tx_ref,
-        "return_url": return_url,
+        "merchant_reference": merchant_reference,
+        "customer": {
+            "first_name": (request.user.first_name or "Student").strip()[:50],
+            "last_name": (request.user.last_name or "User").strip()[:50],
+            "email": _clean_email(request.user.email),
+            "phone_number": _clean_et_phone_intl(request.user.phone),
+        },
         "callback_url": callback_url,
+        "return_url": return_url,
         "customization": {
             "title": "University Clearance Payment",
-            "description": f"Payment for {department.replace('_', ' ')} dues"
-        }
+            "description": f"Payment for {department.replace('_', ' ')} dues",
+        },
     }
 
     try:
         response = requests.post(
-            "https://api.chapa.co/v1/transaction/initialize",
+            "https://api.chapa.global/v2/payments/hosted",
             json=payload,
             headers=headers,
-            timeout=30
+            timeout=30,
         )
     except requests.RequestException as e:
         return Response(
             {"detail": f"Payment gateway unreachable: {str(e)}"},
-            status=502
+            status=502,
         )
 
-    if response.status_code == 200:
+    if response.status_code in (200, 201):
         data = response.json()
+        checkout_url = (data.get('data') or {}).get('checkout_url')
+
+        if not checkout_url:
+            return Response(
+                {"detail": "Chapa did not return a checkout URL.", "details": response.text},
+                status=400,
+            )
+
         PaymentRecord.objects.create(
-            transaction_id=tx_ref,
+            transaction_id=merchant_reference,
             student=request.user,
             student_number=request.user.id_number or '',
             student_name=request.user.full_name(),
             department_type=department,
-            amount=amount_val,
+            amount=amount_etb,
             payment_date=timezone.now().date(),
             status="pending",
-            note="Automated Chapa Payment"
+            note="Automated Chapa v2 Payment",
         )
-        return Response({"checkout_url": data['data']['checkout_url']})
 
-    # ✅ Log Chapa's actual 400 body in Django terminal
-    print("CHAPA INIT ERROR:", response.status_code, response.text)
+        return Response({"checkout_url": checkout_url})
 
-    chapa_error = response.text
+    print("CHAPA V2 INIT ERROR:", response.status_code, response.text)
+
+    chapa_message = response.text
     try:
         chapa_json = response.json()
-        chapa_error = chapa_json.get('message') or chapa_error
+        chapa_message = chapa_json.get('message') or chapa_message
     except Exception:
         pass
 
     return Response(
         {
-            "detail": f"Chapa payment init failed: {chapa_error}",
-            "details": response.text
+            "detail": f"Chapa payment init failed: {chapa_message}",
+            "details": response.text,
         },
-        status=400
+        status=400,
     )
 
 
+# ============================================================
+# CHAPA V2 WEBHOOK
+# ============================================================
+
 @csrf_exempt
 def chapa_webhook(request):
-    """Chapa calls this URL silently when payment succeeds."""
-    if request.method == 'POST':
-        try:
-            webhook_data = json.loads(request.body)
-            tx_ref = webhook_data.get('tx_ref')
-            status_raw = (
-                webhook_data.get('status')
-                or webhook_data.get('event')
-                or ''
-            ).lower()
+    """
+    Chapa v2 webhook.
+    Payment event shape:
+      webhook_type: "payment"
+      event: "payment.success"
+      status: "success"
+      merchant_reference: "MAU..."
+    """
+    if request.method != 'POST':
+        return HttpResponse(status=405)
 
+    try:
+        webhook_data = json.loads(request.body)
+
+        merchant_ref = (
+            webhook_data.get('merchant_reference')
+            or webhook_data.get('tx_ref')
+            or ''
+        )
+        status_raw = (
+            webhook_data.get('status')
+            or webhook_data.get('event')
+            or ''
+        ).lower()
+
+        if merchant_ref:
             try:
-                payment = PaymentRecord.objects.get(transaction_id=tx_ref)
-                if 'success' in status_raw:
+                payment = PaymentRecord.objects.get(transaction_id=merchant_ref)
+                if 'success' in status_raw or 'paid' in status_raw:
                     payment.status = 'verified'
                     payment.verified_at = timezone.now()
-                else:
+                elif 'fail' in status_raw or 'cancel' in status_raw:
                     payment.status = 'rejected'
                 payment.save()
             except PaymentRecord.DoesNotExist:
                 pass
 
-            return HttpResponse(status=200)
-        except Exception:
-            return HttpResponse(status=400)
+        return HttpResponse(status=200)
 
-    return HttpResponse(status=405)
+    except Exception as e:
+        print("CHAPA WEBHOOK ERROR:", e)
+        return HttpResponse(status=400)

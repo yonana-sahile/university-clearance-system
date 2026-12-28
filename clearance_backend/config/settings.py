@@ -69,7 +69,6 @@ WSGI_APPLICATION = 'config.wsgi.application'
 # ============================================================
 if os.environ.get('USE_POSTGRES', 'False') == 'True':
     DB_HOST = config('DB_HOST', default='db')
-    # Local Docker Postgres doesn't support SSL; Neon requires it.
     DB_OPTIONS = {}
     if DB_HOST not in ('db', 'localhost', '127.0.0.1'):
         DB_OPTIONS = {'sslmode': 'require'}
@@ -142,5 +141,18 @@ CORS_ALLOWED_ORIGINS = config(
 )
 CORS_ALLOW_CREDENTIALS = True
 
-# ✅ ADDED FOR CHAPA PAYMENT INTEGRATION
-CHAPA_SECRET_KEY = config('CHAPA_SECRET_KEY', default='')
+# ============================================================
+# ✅ CHAPA PAYMENT INTEGRATION (API v2 – dashboard.chapa.global)
+# ============================================================
+# Test keys start with CHAPA_TEST_PRIV_...
+# Live keys start with CHAPA_LIVE_PRIV_...
+CHAPA_SECRET_KEY = config('CHAPA_SECRET_KEY', default='').strip().strip('"').strip("'")
+
+# Optional: webhook signing secret from dashboard.chapa.global → Settings → Webhooks
+CHAPA_WEBHOOK_SECRET = config('CHAPA_WEBHOOK_SECRET', default='').strip()
+
+# Base URL used by payments/views.py (v2 hosted checkout endpoint lives at this base)
+CHAPA_BASE_URL = config('CHAPA_BASE_URL', default='https://api.chapa.global/v2')
+
+# Frontend base URL fallback (used when browser Origin header is missing)
+FRONTEND_URL = config('FRONTEND_URL', default='http://localhost:5173').rstrip('/')
