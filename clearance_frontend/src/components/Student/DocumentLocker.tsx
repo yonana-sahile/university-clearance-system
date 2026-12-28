@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Card, Table, Tag, Button, Modal, Typography, Space, Row, Col,
   Alert, Select, Input, Upload, message, Popconfirm, Spin
@@ -12,14 +12,24 @@ import { apiFetch } from '../../utils/api';
 import type { User, ClearanceForm } from '../../types';
 
 const { Title, Text, Paragraph } = Typography;
-const { Option } = Select;
+
+// ✅ Must match backend normalize_role
+const normalizeRole = (value: string) =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
 
 interface DocumentLockerProps {
   user: User | null;
   form: ClearanceForm | null;
+  workflow?: any[];
 }
 
-const OFFICES = [
+// Fallback ONLY if workflow is completely empty
+const FALLBACK_OFFICES = [
   { label: '📚 Main Library', value: 'librarian' },
   { label: '📄 Cost Sharing Office', value: 'cooperationsharing' },
   { label: '🎓 Department Head', value: 'departmenthead' },
@@ -33,16 +43,70 @@ const OFFICES = [
   { label: '🎓 Registrar Office', value: 'registrar' },
 ];
 
-export const DocumentLocker: React.FC<DocumentLockerProps> = ({ user, form }) => {
+const ROLE_ICONS: Record<string, string> = {
+  librarian: '📚',
+  cooperationsharing: '📄',
+  departmenthead: '🎓',
+  dormitory: '🏠',
+  cafeteria: '🍱',
+  campuspolice: '🛡️',
+  psychology: '🧠',
+  sport_officer: '⚽',
+  sportmaster: '⚽',
+  dopcordinator: '📜',
+  studentaffairs: '🏛️',
+  registrar: '🎓',
+};
+
+export const DocumentLocker: React.FC<DocumentLockerProps> = ({ user, form, workflow }) => {
   const [docs, setDocs] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
   const [isUploadOpen, setIsUploadOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
-  const [selectedDept, setSelectedDept] = useState('librarian');
+  const [selectedDept, setSelectedDept] = useState('');
   const [docName, setDocName] = useState('');
   const [fileList, setFileList] = useState<UploadFile[]>([]);
   const [previewDoc, setPreviewDoc] = useState<any | null>(null);
+
+  // ✅ Self-fetch fallback if parent didn't pass workflow
+  const [localWorkflow, setLocalWorkflow] = useState<any[]>([]);
+  useEffect(() => {
+    if (!workflow || workflow.length === 0) {
+      apiFetch('student/dashboard')
+        .then((res) => setLocalWorkflow(res?.workflow || []))
+        .catch(() => {});
+    }
+  }, [workflow]);
+
+  const effectiveWorkflow = workflow && workflow.length > 0 ? workflow : localWorkflow;
+
+  // ✅ Build dynamic offices from active workflow steps
+  const officeOptions = useMemo(() => {
+    const dynamic = Array.from(
+      new Map(
+        (effectiveWorkflow || [])
+          .filter((step) => step && step.is_active !== false)
+          .map((step) => {
+            const value = normalizeRole(step.role_required);
+            if (!value || value === 'student' || value === 'admin') return null;
+            const icon = ROLE_ICONS[value] || '🏢';
+            const label = `${icon} ${step.name || value.replace(/_/g, ' ').toUpperCase()}`;
+            return [value, { label, value }];
+          })
+          .filter(Boolean) as [string, { label: string; value: string }][]
+      ).values()
+    );
+
+    return dynamic.length > 0 ? dynamic : FALLBACK_OFFICES;
+  }, [effectiveWorkflow]);
+
+  // Sync selectedDept with dynamic options
+  useEffect(() => {
+    if (officeOptions.length > 0 && !officeOptions.some((o) => o.value === selectedDept)) {
+      setSelectedDept(officeOptions[0].value);
+    }
+  }, [officeOptions, selectedDept]);
 
   const loadDocuments = async () => {
     setLoading(true);
@@ -66,8 +130,11 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = ({ user, form }) =>
       message.error('Please enter a document title/description.');
       return;
     }
+    if (!selectedDept) {
+      message.error('Please select target university office.');
+      return;
+    }
 
-    // ✅ Safe extraction of the selected file from Antd Upload
     const fileObj = (fileList?.[0] as any)?.originFileObj || (fileList?.[0] as any);
     if (!fileObj) {
       message.error('Please choose a PDF, PNG, or JPEG file.');
@@ -109,8 +176,11 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = ({ user, form }) =>
   };
 
   const getOfficeLabel = (deptValue: string) => {
-    const found = OFFICES.find((o) => o.value === deptValue);
-    return found ? found.label : (deptValue || 'Unknown Office').replace(/_/g, ' ').toUpperCase();
+    const norm = normalizeRole(deptValue);
+    const found = officeOptions.find((o) => o.value === norm);
+    return found
+      ? found.label
+      : `🏢 ${(norm || 'Unknown Office').replace(/_/g, ' ').toUpperCase()}`;
   };
 
   const columns = [
@@ -278,7 +348,7 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = ({ user, form }) =>
         okButtonProps={{ style: { borderRadius: 8, background: '#2563eb' } }}
         cancelButtonProps={{ style: { borderRadius: 8 } }}
       >
-        <Space direction="vertical" style={{ width: '100%', marginTop: 12 }} size={16}>
+        <Space orientation="vertical" style={{ width: '100%', marginTop: 12 }} size={16}>
           <div>
             <Text strong style={{ display: 'block', marginBottom: 6 }}>
               Select Target University Office:
@@ -287,13 +357,9 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = ({ user, form }) =>
               style={{ width: '100%' }}
               value={selectedDept}
               onChange={setSelectedDept}
-            >
-              {OFFICES.map((o) => (
-                <Option key={o.value} value={o.value}>
-                  {o.label}
-                </Option>
-              ))}
-            </Select>
+              placeholder="Choose target office"
+              options={officeOptions}
+            />
           </div>
 
           <div>
@@ -326,7 +392,7 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = ({ user, form }) =>
                   return Upload.LIST_IGNORE;
                 }
                 setFileList([file]);
-                return false; // prevent auto upload
+                return false;
               }}
               fileList={fileList}
               onRemove={() => setFileList([])}
@@ -339,7 +405,7 @@ export const DocumentLocker: React.FC<DocumentLockerProps> = ({ user, form }) =>
           <Alert
             type="info"
             showIcon
-            message="Accepted Formats"
+            title="Accepted Formats"
             description="PDF, PNG, JPEG up to 10MB. Uploaded files are encrypted and accessible only to authorized Mekdela Amba University department officers."
             style={{ borderRadius: 10 }}
           />
