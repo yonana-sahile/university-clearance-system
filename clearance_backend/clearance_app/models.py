@@ -205,3 +205,44 @@ class Notification(models.Model):
 
     def __str__(self):
         return f"Notification for {self.user.username} - {self.title}"
+
+
+# ✅ NEW: STUDENT DOCUMENT LOCKER
+class StudentDocument(models.Model):
+    """
+    Student-uploaded documents (cost-sharing forms, lost book receipts,
+    proctor slips, thesis approval forms, etc.) targeted at a specific
+    university office / workflow role.
+
+    The DocumentLocker.tsx component on the frontend uploads via
+    multipart FormData to /student/documents.
+    """
+    STATUS_CHOICES = [
+        ('pending', 'Pending Review'),
+        ('verified', 'Verified'),
+        ('rejected', 'Rejected'),
+    ]
+
+    student = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='documents',
+        null=True, blank=True
+    )
+    title = models.CharField(max_length=200)
+    target_department = models.CharField(max_length=100)
+    file = models.FileField(upload_to='student_documents/')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending')
+    note = models.TextField(blank=True)
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-uploaded_at']
+
+    def save(self, *args, **kwargs):
+        if self.target_department:
+            self.target_department = normalize_role(self.target_department)
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"[{self.target_department}] {self.title} ({self.status})"

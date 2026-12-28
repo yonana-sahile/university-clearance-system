@@ -3,7 +3,7 @@ from django.utils.timesince import timesince
 from .models import (
     ClearanceForm, Dispute, Appointment, WorkflowStep,
     ClearanceApproval, ChecklistItem, PropertyExitPass,
-    Notification
+    Notification, StudentDocument  # ✅ NEW
 )
 from accounts.models import normalize_role  # ✅ ADD THIS
 
@@ -119,3 +119,47 @@ class NotificationSerializer(serializers.ModelSerializer):
 
     def get_time(self, obj):
         return f"{timesince(obj.created_at)} ago"
+
+
+# ✅ NEW: STUDENT DOCUMENT LOCKER SERIALIZER
+class StudentDocumentSerializer(serializers.ModelSerializer):
+    """
+    Serializer for StudentDocument. Exposes a computed `file_url` field
+    (absolute URI when the request is available in context, otherwise
+    the relative MEDIA_URL path) so the frontend preview/download modal
+    can open the file directly.
+
+    `student` is read-only — views always set it from request.user so a
+    student cannot upload on behalf of another user.
+    """
+    file_url = serializers.SerializerMethodField()
+
+    class Meta:
+        model = StudentDocument
+        fields = [
+            'id', 'student', 'title', 'target_department',
+            'file', 'file_url', 'status', 'note', 'uploaded_at',
+        ]
+        read_only_fields = ['student', 'status', 'note', 'uploaded_at']
+
+    def get_file_url(self, obj):
+        if not obj.file:
+            return None
+        request = self.context.get('request')
+        if request:
+            return request.build_absolute_uri(obj.file.url)
+        return obj.file.url
+
+    def validate_title(self, value):
+        v = (value or '').strip()
+        if not v:
+            raise serializers.ValidationError('Title is required.')
+        if len(v) > 200:
+            raise serializers.ValidationError('Title must be 200 characters or fewer.')
+        return v
+
+    def validate_target_department(self, value):
+        v = normalize_role(value)
+        if not v:
+            raise serializers.ValidationError('Target department is required.')
+        return v

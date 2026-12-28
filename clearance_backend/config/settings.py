@@ -113,7 +113,8 @@ MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
 # ✅ Document Locker: allow 10MB student uploads (+ form fields headroom)
-DATA_UPLOAD_MAX_MEMORY_SIZE = 15 * 1024 * 1024   # 15MB non-file body limit
+DATA_UPLOAD_MAX_MEMORY_SIZE = 15 * 1024 * 1024      # 15MB non-file body limit
+FILE_UPLOAD_MAX_MEMORY_SIZE = 15 * 1024 * 1024      # 15MB file upload limit
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 

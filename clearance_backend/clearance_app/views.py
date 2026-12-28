@@ -8,12 +8,12 @@ from rest_framework.response import Response
 from .models import (
     ClearanceForm, FormStatus, Dispute, Appointment,
     WorkflowStep, ClearanceApproval, ChecklistItem, PropertyExitPass,
-    Notification, StudentDocument  # ✅ NEW
+    Notification, StudentDocument
 )
 from .serializers import (
     ClearanceFormSerializer, DisputeSerializer, AppointmentSerializer,
     WorkflowStepSerializer, ChecklistItemSerializer, PropertyExitPassSerializer,
-    NotificationSerializer, StudentDocumentSerializer  # ✅ NEW
+    NotificationSerializer, StudentDocumentSerializer
 )
 from accounts.models import SystemSetting, normalize_role
 
@@ -89,12 +89,9 @@ def submit_form(request):
         student_email=user.email or '',
         college=user.college.name if getattr(user, 'college', None) else '',
         department_name=user.department.name if getattr(user, 'department', None) else '',
-
-        # ✅ CRITICAL SECURITY FIX: Force from user profile
         program_level=user.program_level or 'Undergraduate (B.Sc.)',
         enrollment_type=user.enrollment_type or 'Regular',
         year=user.current_year or '4th Year',
-
         semester=data.get('semester', ''),
         reason=data.get('reason', ''),
         pre_clearance_checks=data.get('pre_clearance_checks', {}),
@@ -296,7 +293,7 @@ def staff_action(request, form_id):
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def admin_workflow_steps(request):
-    if request.user.role != 'admin':
+    if normalize_role(request.user.role) != 'admin':
         return Response({'detail': 'Only admin allowed.'}, status=403)
 
     if request.method == 'GET':
@@ -335,7 +332,7 @@ def admin_workflow_steps(request):
 @api_view(['DELETE', 'PATCH'])
 @permission_classes([IsAuthenticated])
 def admin_workflow_step_detail(request, pk):
-    if request.user.role != 'admin':
+    if normalize_role(request.user.role) != 'admin':
         return Response({'detail': 'Only admin allowed.'}, status=403)
 
     step = WorkflowStep.objects.filter(id=pk).first()
@@ -409,7 +406,7 @@ def public_track(request):
 
 
 # ============================================================
-# ✅ DYNAMIC PRE-CLEARANCE CHECKLIST ENDPOINTS
+# DYNAMIC PRE-CLEARANCE CHECKLIST ENDPOINTS
 # ============================================================
 
 @api_view(['GET', 'POST'])
@@ -456,7 +453,7 @@ def public_checklist(request):
 
 
 # ============================================================
-# ✅ PROPERTY EXIT PASS ENDPOINTS
+# PROPERTY EXIT PASS ENDPOINTS
 # ============================================================
 
 @api_view(['GET', 'POST'])
@@ -470,14 +467,13 @@ def student_exit_pass(request):
     if request.method == 'GET':
         return Response(PropertyExitPassSerializer(exit_pass).data)
 
-    # POST: Submit the list of items
     items = request.data.get('items', [])
     if not items:
         return Response({'detail': 'You must add at least one item.'}, status=400)
 
     exit_pass.items = items
     exit_pass.status = 'pending'
-    exit_pass.dorm_note = ''  # Clear any previous rejection notes
+    exit_pass.dorm_note = ''
     exit_pass.save()
 
     return Response({'message': 'Exit pass submitted for Dormitory validation.',
@@ -487,7 +483,6 @@ def student_exit_pass(request):
 @api_view(['PATCH'])
 @permission_classes([IsAuthenticated])
 def student_exit_pass_detail(request, pk):
-    # ✅ NEW: Handles resubmission from the frontend
     if normalize_role(request.user.role) != 'student':
         return Response({'detail': 'Only students can request exit passes.'}, status=403)
 
@@ -501,7 +496,7 @@ def student_exit_pass_detail(request, pk):
 
     exit_pass.items = items
     exit_pass.status = 'pending'
-    exit_pass.dorm_note = ''  # Clear the rejection reason
+    exit_pass.dorm_note = ''
     exit_pass.save()
 
     return Response({'message': 'Property list resubmitted for review.',
@@ -538,7 +533,6 @@ def dorm_validate_exit_pass(request, pk):
         exit_pass.approved_by = request.user
         exit_pass.dorm_note = note
 
-        # ✅ Send success notification
         Notification.objects.create(
             user=exit_pass.student,
             title="Property Exit Pass Approved ✅",
@@ -549,7 +543,6 @@ def dorm_validate_exit_pass(request, pk):
         exit_pass.status = 'rejected'
         exit_pass.dorm_note = note
 
-        # ✅ Send rejection notification
         Notification.objects.create(
             user=exit_pass.student,
             title="Property Exit Pass Rejected ❌",
@@ -559,44 +552,34 @@ def dorm_validate_exit_pass(request, pk):
 
     exit_pass.save()
 
-    # Fixed the "{action}d" typo
     success_msg = "approved" if action == "approve" else "rejected"
     return Response(
         {'message': f'Exit pass {success_msg} successfully.', 'pass': PropertyExitPassSerializer(exit_pass).data})
 
 
 # ============================================================
-# ✅ NOTIFICATIONS ENDPOINT
+# NOTIFICATIONS ENDPOINT
 # ============================================================
 
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def student_notifications(request):
     if request.method == 'GET':
-        # Get the 20 most recent notifications for the logged-in user
         notifs = Notification.objects.filter(user=request.user)[:20]
         return Response(NotificationSerializer(notifs, many=True).data)
 
     if request.method == 'POST':
-        # Mark all as read
         Notification.objects.filter(user=request.user, is_read=False).update(is_read=True)
         return Response({"status": "marked as read"})
 
 
 # ============================================================
-# ✅ STUDENT DOCUMENT LOCKER (NEW)
+# STUDENT DOCUMENT LOCKER
 # ============================================================
 
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def student_documents(request):
-    """
-    GET  -> list the logged-in student's uploaded documents.
-    POST -> multipart upload of a new document
-           (title + target_department + file).
-
-    The frontend DocumentLocker.tsx sends a FormData body for POST.
-    """
     if normalize_role(request.user.role) != 'student':
         return Response({'detail': 'Only students can manage their locker.'}, status=403)
 
@@ -632,7 +615,6 @@ def student_documents(request):
 @api_view(['DELETE'])
 @permission_classes([IsAuthenticated])
 def student_document_detail(request, pk):
-    """Delete a student's own document. Verified documents cannot be deleted."""
     doc = StudentDocument.objects.filter(id=pk, student=request.user).first()
     if not doc:
         return Response({'detail': 'Document not found.'}, status=404)
@@ -648,16 +630,12 @@ def student_document_detail(request, pk):
 
 
 # ============================================================
-# ✅ STAFF DOCUMENT VERIFICATION (NEW)
+# STAFF DOCUMENT VERIFICATION
 # ============================================================
 
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def staff_documents(request):
-    """
-    Staff sees documents targeted to their role. Admin sees all.
-    Uses the same role normalization as other staff endpoints.
-    """
     role = normalize_role(request.user.role)
     if role == 'student':
         return Response({'detail': 'Students cannot view the staff queue.'}, status=403)
@@ -677,10 +655,6 @@ def staff_documents(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def staff_document_action(request, pk):
-    """
-    Staff verifies or rejects a student document.
-    Body: { "action": "verify" | "reject", "note": "optional reason" }
-    """
     role = normalize_role(request.user.role)
     doc = StudentDocument.objects.filter(id=pk).first()
     if not doc:
@@ -700,7 +674,6 @@ def staff_document_action(request, pk):
     doc.note = request.data.get('note', '')
     doc.save()
 
-    # Notify the student (same pattern as dorm_validate_exit_pass)
     Notification.objects.create(
         user=doc.student,
         title=f"Document {doc.status.capitalize()}",
