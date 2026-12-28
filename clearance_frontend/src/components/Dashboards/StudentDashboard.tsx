@@ -10,7 +10,7 @@ import {
   CompassOutlined, CheckSquareOutlined, HistoryOutlined, PhoneOutlined,
   ShareAltOutlined, InfoCircleOutlined, TrophyOutlined, ThunderboltOutlined,
   FileDoneOutlined, SendOutlined, LockOutlined, PlusOutlined, MinusCircleOutlined,
-  BellOutlined,   // ✅ NEW: for the notification bell
+  BellOutlined,
 } from '@ant-design/icons';
 import confetti from 'canvas-confetti';
 import { QRCodeSVG } from 'qrcode.react';
@@ -32,7 +32,16 @@ import GraduationDossierModal from '../Certificate/GraduationDossierModal';
 const { Title, Text, Paragraph } = Typography;
 const { Panel } = Collapse;
 
-// ✅ DETAILED PRE-CLEARANCE CHECKLIST DATA
+// ✅ ROLE NORMALIZER (matches backend normalize_role)
+const normalizeRole = (value: string) =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+
+// ✅ DETAILED PRE-CLEARANCE CHECKLIST DATA (fallback if staff has not created DB items yet)
 const PRE_CLEARANCE_DATA: Record<string, { title: string; items: { id: string; label: string; desc: string }[] }> = {
   departmenthead: {
     title: 'Department Head',
@@ -138,7 +147,7 @@ export default function StudentDashboard() {
   const [isExitPassModalOpen, setIsExitPassModalOpen] = useState(false);
   const [exitPassForm] = Form.useForm();
 
-  // ✅ NEW: Notification polling state (optional — requires backend endpoint)
+  // ✅ Notification polling state
   const [notifications, setNotifications] = useState<any[]>([]);
 
   // Global Lock State
@@ -147,6 +156,7 @@ export default function StudentDashboard() {
 
   // ✅ Pre-Clearance Checklist State
   const [preClearanceChecks, setPreClearanceChecks] = useState<Record<string, boolean>>({});
+  const [dynamicChecklist, setDynamicChecklist] = useState<any[]>([]);
 
   const user = getSession();
 
@@ -162,14 +172,11 @@ export default function StudentDashboard() {
     try {
       const data = await apiFetch('student/exit-pass');
       setExitPass(data);
-      // NOTE: We intentionally do NOT prefill the form here — the modal's
-      // open helper does that so we never leak stale data between attempts.
     } catch (err) {
       console.error(err);
     }
   };
 
-  // ✅ NEW: Silent poll for notifications — safe even if endpoint doesn't exist
   const pollNotifications = async () => {
     try {
       const data = await apiFetch('student/notifications');
@@ -179,10 +186,21 @@ export default function StudentDashboard() {
     }
   };
 
+  // ✅ Load staff-created checklist items from DB
+  const loadDynamicChecklist = async () => {
+    try {
+      const data = await apiFetch('public/checklist');
+      setDynamicChecklist(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error('Failed to load dynamic checklist', err);
+    }
+  };
+
   useEffect(() => {
     loadStudentForm();
     loadPortalStatus();
     loadExitPass();
+    loadDynamicChecklist();
     pollNotifications();
     const timer = setInterval(pollNotifications, 60_000);
     return () => clearInterval(timer);
@@ -204,10 +222,8 @@ export default function StudentDashboard() {
     }
   };
 
-  // ✅ NEW: Open helper — prefills rejected items so student can fix, not duplicate
   const openExitPassModal = () => {
     if (exitPass && exitPass.status === 'rejected' && Array.isArray(exitPass.items)) {
-      // Resubmit path: prefill from the rejected pass
       exitPassForm.setFieldsValue({
         items: exitPass.items.map((i: any) => ({
           item: i.item,
@@ -216,14 +232,12 @@ export default function StudentDashboard() {
         })),
       });
     } else {
-      // Fresh path: one empty row
       exitPassForm.resetFields();
       exitPassForm.setFieldsValue({ items: [{}] });
     }
     setIsExitPassModalOpen(true);
   };
 
-  // ✅ FIXED: PATCH if resubmitting a rejected pass, POST for brand new
   const handleSubmitExitPass = async (values: any) => {
     try {
       const isResubmit = !!exitPass && exitPass.status === 'rejected';
@@ -234,7 +248,6 @@ export default function StudentDashboard() {
         method,
         body: JSON.stringify({
           items: values.items,
-          // Only sent on resubmit — backend must also force this server-side
           ...(isResubmit ? { status: 'pending', dorm_note: '' } : {}),
         }),
       });
@@ -259,24 +272,25 @@ export default function StudentDashboard() {
 
   // ✅ DYNAMIC STAGES ENGINE
   const stages = workflow.map((step) => {
+    const roleKey = normalizeRole(step.role_required);
     const approval = form?.approvals?.find((a: any) => a.step === step.id && a.status === 'approved');
     const isApproved = !!approval;
     const isCurrent = form?.current_step?.id === step.id;
 
     let phone = '+251 33 221 4000';
-    if (step.role_required === 'departmenthead') phone = '+251 33 221 4050';
-    if (step.role_required === 'librarian') phone = '+251 33 221 4051';
-    if (step.role_required === 'cafeteria') phone = '+251 33 221 4052';
-    if (step.role_required === 'psychology') phone = '+251 33 221 4053';
-    if (step.role_required === 'sportmaster') phone = '+251 33 221 4054';
-    if (step.role_required === 'campuspolice') phone = '+251 33 221 4055';
-    if (step.role_required === 'cooperationsharing') phone = '+251 33 221 4056';
-    if (step.role_required === 'dopcordinator') phone = '+251 33 221 4057';
-    if (step.role_required === 'studentaffairs') phone = '+251 33 221 4058';
-    if (step.role_required === 'dormitory') phone = '+251 33 221 4059';
+    if (roleKey === 'departmenthead') phone = '+251 33 221 4050';
+    if (roleKey === 'librarian') phone = '+251 33 221 4051';
+    if (roleKey === 'cafeteria') phone = '+251 33 221 4052';
+    if (roleKey === 'psychology') phone = '+251 33 221 4053';
+    if (roleKey === 'sportmaster' || roleKey === 'sport_officer') phone = '+251 33 221 4054';
+    if (roleKey === 'campuspolice') phone = '+251 33 221 4055';
+    if (roleKey === 'cooperationsharing') phone = '+251 33 221 4056';
+    if (roleKey === 'dopcordinator') phone = '+251 33 221 4057';
+    if (roleKey === 'studentaffairs') phone = '+251 33 221 4058';
+    if (roleKey === 'dormitory') phone = '+251 33 221 4059';
 
     return {
-      id: step.id, key: step.role_required, title: `${step.order}. ${step.name}`,
+      id: step.id, key: roleKey, title: `${step.order}. ${step.name}`,
       office: step.name, phone, approved: isApproved, isCurrent: isCurrent,
       note: isApproved ? approval.note : (isCurrent ? 'Awaiting action at this office...' : 'Pending previous approvals.'),
       approvedBy: isApproved ? approval.approved_by_name : null
@@ -294,25 +308,54 @@ export default function StudentDashboard() {
     return true;
   });
 
-  // ✅ CALCULATE CHECKLIST PROGRESS
-  const activeChecklistRoles = workflow.map(w => w.role_required);
-  const requiredChecklistItems = activeChecklistRoles.flatMap(role => {
-    if (role === 'dormitory' && !user?.building_id) return [];
-    return PRE_CLEARANCE_DATA[role]?.items || [];
+  // ✅ DYNAMIC CHECKLIST FROM DB (created by staff) with fallback to PRE_CLEARANCE_DATA
+  const activeChecklistRoles = workflow.map(w => normalizeRole(w.role_required));
+
+  const checklistByRole: Record<string, { key: string; id: string | number; label: string; desc: string }[]> = {};
+
+  activeChecklistRoles.forEach((role) => {
+    if (role === 'dormitory' && !user?.building_id) {
+      checklistByRole[role] = [];
+      return;
+    }
+
+    const dbItems = dynamicChecklist
+      .filter((item: any) => normalizeRole(item.role) === role && item.is_active !== false)
+      .map((item: any) => ({
+        key: `item_${item.id}`,  // 🔑 matches GenericStaffPage checks[`item_${id}`]
+        id: item.id,
+        label: item.label,
+        desc: item.description || '',
+      }));
+
+    if (dbItems.length > 0) {
+      checklistByRole[role] = dbItems;
+      return;
+    }
+
+    // Fallback to hardcoded data only if staff hasn't added custom items yet
+    const fallbackKey = role === 'sport_officer' ? 'sportmaster' : role;
+    const fallback = PRE_CLEARANCE_DATA[fallbackKey]?.items || [];
+    checklistByRole[role] = fallback.map((i) => ({
+      key: i.id,
+      id: i.id,
+      label: i.label,
+      desc: i.desc,
+    }));
   });
 
+  const requiredChecklistItems = Object.values(checklistByRole).flat();
   const totalRequiredChecks = requiredChecklistItems.length;
-  const checkedCount = requiredChecklistItems.filter(item => preClearanceChecks[item.id]).length;
+  const checkedCount = requiredChecklistItems.filter(item => preClearanceChecks[item.key]).length;
   const isChecklistComplete = totalRequiredChecks === 0 || checkedCount === totalRequiredChecks;
   const checklistPercent = totalRequiredChecks === 0 ? 100 : Math.round((checkedCount / totalRequiredChecks) * 100);
 
-  const handleCheckToggle = (id: string, checked: boolean) => {
-    setPreClearanceChecks(prev => ({ ...prev, [id]: checked }));
+  const handleCheckToggle = (key: string, checked: boolean) => {
+    setPreClearanceChecks(prev => ({ ...prev, [key]: checked }));
   };
 
   const unreadCount = notifications.filter((n: any) => !n.read).length;
 
-  // Status Badge Helper
   const getStatusBadge = (status?: string) => {
     switch (status) {
       case 'Cleared by Registrar': return <Tag color="success" style={{ fontSize: 13, padding: '5px 14px', borderRadius: 20, fontWeight: 700 }}>🎉 Cleared by University Registrar</Tag>;
@@ -322,7 +365,6 @@ export default function StudentDashboard() {
     }
   };
 
-  // ✅ Exit pass status → theme mapping (avoids nested ternaries inside JSX)
   const ep = exitPass;
   const epCardBg = !ep ? '#fff'
     : ep.status === 'approved' ? '#f0fdf4'
@@ -350,7 +392,7 @@ export default function StudentDashboard() {
           description={portalLockedMessage}
           type="warning" showIcon
           style={{ marginBottom: 24, borderRadius: 14, border: '1px solid #fde68a' }}
-          action={<Button size="small" onClick={() => { loadStudentForm(); loadPortalStatus(); }} style={{ borderRadius: 8 }}>Refresh</Button>}
+          action={<Button size="small" onClick={() => { loadStudentForm(); loadPortalStatus(); loadDynamicChecklist(); }} style={{ borderRadius: 8 }}>Refresh</Button>}
         />
       )}
 
@@ -381,7 +423,7 @@ export default function StudentDashboard() {
               <Badge count={unreadCount} size="small" offset={[-4, 4]}>
                 <Button icon={<BellOutlined />} onClick={pollNotifications} style={{ borderRadius: 12, background: 'rgba(255, 255, 255, 0.1)', color: '#ffffff', border: '1px solid rgba(255, 255, 255, 0.2)', fontWeight: 600 }} />
               </Badge>
-              <Button icon={<ReloadOutlined />} onClick={loadStudentForm} loading={loading} style={{ borderRadius: 12, background: 'rgba(255, 255, 255, 0.1)', color: '#ffffff', border: '1px solid rgba(255, 255, 255, 0.2)', fontWeight: 600 }}>Refresh</Button>
+              <Button icon={<ReloadOutlined />} onClick={() => { loadStudentForm(); loadDynamicChecklist(); }} loading={loading} style={{ borderRadius: 12, background: 'rgba(255, 255, 255, 0.1)', color: '#ffffff', border: '1px solid rgba(255, 255, 255, 0.2)', fontWeight: 600 }}>Refresh</Button>
               <Button icon={<QrcodeOutlined />} onClick={() => setIsQRModalOpen(true)} style={{ borderRadius: 12, background: 'rgba(255, 255, 255, 0.1)', color: '#ffffff', border: '1px solid rgba(255, 255, 255, 0.2)', fontWeight: 600 }}>QR Pass</Button>
               <Button icon={<PrinterOutlined />} onClick={() => setIsSlipModalOpen(true)} style={{ borderRadius: 12, background: 'rgba(255, 255, 255, 0.1)', color: '#ffffff', border: '1px solid rgba(255, 255, 255, 0.2)', fontWeight: 600 }}>Clearance Slip</Button>
               <Button icon={<FileDoneOutlined />} onClick={() => setIsDossierOpen(true)} style={{ borderRadius: 12, background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', color: '#ffffff', border: 'none', fontWeight: 700, boxShadow: '0 4px 14px rgba(245, 158, 11, 0.4)' }}>Graduation Dossier (4-in-1)</Button>
@@ -414,7 +456,7 @@ export default function StudentDashboard() {
                     <Title level={3}>No Active Clearance Application</Title>
                     <Paragraph type="secondary" style={{ maxWidth: 500, margin: '0 auto 20px' }}>{portalLocked ? portalLockedMessage : 'You have not submitted a clearance application for this semester yet.'}</Paragraph>
                     {portalLocked ? (
-                      <Button icon={<ReloadOutlined />} onClick={() => { loadStudentForm(); loadPortalStatus(); }} style={{ borderRadius: 12 }}>Refresh Portal Status</Button>
+                      <Button icon={<ReloadOutlined />} onClick={() => { loadStudentForm(); loadPortalStatus(); loadDynamicChecklist(); }} style={{ borderRadius: 12 }}>Refresh Portal Status</Button>
                     ) : (
                       <Button type="primary" size="large" onClick={() => setActiveTab('apply')} style={{ borderRadius: 12, background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)', border: 'none', fontWeight: 700 }}>Submit Clearance Application Now</Button>
                     )}
@@ -493,18 +535,42 @@ export default function StudentDashboard() {
                 <Collapse defaultActiveKey={activeChecklistRoles} expandIconPosition="end" ghost>
                   {activeChecklistRoles.map(role => {
                     if (role === 'dormitory' && !user?.building_id) return null;
-                    const data = PRE_CLEARANCE_DATA[role];
-                    if (!data) return null;
+
+                    const items = checklistByRole[role] || [];
+                    if (items.length === 0) return null;
+
+                    const step = workflow.find(w => normalizeRole(w.role_required) === role);
+                    const title =
+                      PRE_CLEARANCE_DATA[role]?.title ||
+                      (role === 'sport_officer' ? 'Sports & Athletics' : null) ||
+                      step?.name ||
+                      role.replace(/_/g, ' ').toUpperCase();
 
                     return (
-                      <Panel header={<Text strong style={{ fontSize: 15, color: '#0f172a' }}>{data.title}</Text>} key={role}>
+                      <Panel header={<Text strong style={{ fontSize: 15, color: '#0f172a' }}>{title}</Text>} key={role}>
                         <div style={{ display: 'flex', flexDirection: 'column', gap: 12, paddingLeft: 8 }}>
-                          {data.items.map(item => (
-                            <div key={item.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 12, padding: '12px 16px', background: preClearanceChecks[item.id] ? '#f0fdf4' : '#f8fafc', borderRadius: 10, border: `1px solid ${preClearanceChecks[item.id] ? '#86efac' : '#e2e8f0'}`, cursor: 'pointer', transition: 'all 0.2s' }} onClick={() => handleCheckToggle(item.id, !preClearanceChecks[item.id])}>
-                              <Checkbox checked={preClearanceChecks[item.id]} onChange={e => handleCheckToggle(item.id, e.target.checked)} style={{ marginTop: 2 }} />
+                          {items.map(item => (
+                            <div
+                              key={item.key}
+                              style={{
+                                display: 'flex', alignItems: 'flex-start', gap: 12, padding: '12px 16px',
+                                background: preClearanceChecks[item.key] ? '#f0fdf4' : '#f8fafc',
+                                borderRadius: 10,
+                                border: `1px solid ${preClearanceChecks[item.key] ? '#86efac' : '#e2e8f0'}`,
+                                cursor: 'pointer', transition: 'all 0.2s'
+                              }}
+                              onClick={() => handleCheckToggle(item.key, !preClearanceChecks[item.key])}
+                            >
+                              <Checkbox
+                                checked={!!preClearanceChecks[item.key]}
+                                onChange={e => handleCheckToggle(item.key, e.target.checked)}
+                                style={{ marginTop: 2 }}
+                              />
                               <div>
-                                <Text strong style={{ fontSize: 14, color: preClearanceChecks[item.id] ? '#15803d' : '#1e293b', display: 'block' }}>{item.label}</Text>
-                                <Text type="secondary" style={{ fontSize: 12 }}>{item.desc}</Text>
+                                <Text strong style={{ fontSize: 14, color: preClearanceChecks[item.key] ? '#15803d' : '#1e293b', display: 'block' }}>
+                                  {item.label}
+                                </Text>
+                                {item.desc && <Text type="secondary" style={{ fontSize: 12 }}>{item.desc}</Text>}
                               </div>
                             </div>
                           ))}
@@ -534,7 +600,7 @@ export default function StudentDashboard() {
                 <LockOutlined style={{ fontSize: 64, color: '#f59e0b', marginBottom: 16 }} />
                 <Title level={3} style={{ color: '#92400e' }}>Clearance Portal is Locked</Title>
                 <Paragraph type="secondary" style={{ maxWidth: 500, margin: '0 auto 20px' }}>{portalLockedMessage}</Paragraph>
-                <Button icon={<ReloadOutlined />} onClick={() => { loadStudentForm(); loadPortalStatus(); }} style={{ borderRadius: 10 }}>Refresh Portal Status</Button>
+                <Button icon={<ReloadOutlined />} onClick={() => { loadStudentForm(); loadPortalStatus(); loadDynamicChecklist(); }} style={{ borderRadius: 10 }}>Refresh Portal Status</Button>
               </Card>
             ) : !isChecklistComplete ? (
               <Card style={{ textAlign: 'center', padding: 60, borderRadius: 20, border: '2px dashed #f87171', background: '#fef2f2' }}>
@@ -565,7 +631,6 @@ export default function StudentDashboard() {
             children: <OfficeQueueBookingSection user={user} form={form} />
           },
           {
-            // ✅ PROPERTY EXIT PASS TAB — rejection alert + resubmit
             key: 'exitpass',
             label: <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}><FileDoneOutlined style={{ color: '#f59e0b' }} /> Property Exit Pass</span>,
             children: (
@@ -587,7 +652,6 @@ export default function StudentDashboard() {
                   )}
                 </div>
 
-                {/* ✅ REJECTION ALERT — always visible at top of tab */}
                 {exitPass && exitPass.status === 'rejected' && (
                   <Alert
                     message="Property List Rejected by Dormitory"
@@ -625,7 +689,6 @@ export default function StudentDashboard() {
                         {exitPass.status === 'rejected' && (
                           <Text type="danger">Fix the items below and resubmit for review.</Text>
                         )}
-                        {/* Hide the raw dorm_note when rejected — the red Alert above already shows it */}
                         {exitPass.dorm_note && exitPass.status !== 'rejected' && (
                           <Paragraph style={{ marginTop: 8, marginBottom: 0, fontStyle: 'italic', color: '#475569' }}>
                             Dorm Note: {exitPass.dorm_note}
@@ -685,7 +748,6 @@ export default function StudentDashboard() {
       <ClearanceCertificateModal open={isCertificateOpen} onClose={() => setIsCertificateOpen(false)} form={form} />
       <ExitSurveyModal open={isExitSurveyOpen} onClose={() => setIsExitSurveyOpen(false)} onCompleted={() => { message.success('Exit survey recorded!'); setIsExitSurveyOpen(false); }} />
 
-      {/* ✅ EXIT PASS REGISTRATION / RESUBMISSION MODAL */}
       <Modal
         title={exitPass && exitPass.status === 'rejected' ? 'Fix & Resubmit Property List' : 'Register Property for Exit'}
         open={isExitPassModalOpen}
