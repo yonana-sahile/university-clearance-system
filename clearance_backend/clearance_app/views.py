@@ -265,23 +265,61 @@ def staff_action(request, form_id):
 
     action = (request.data.get('action') or 'approve').lower()
     note = request.data.get('note', '')
+    office_name = current_step.name if current_step else 'Clearance Office'
+    student_user = form.student
 
     if action == 'reject':
         form.overall_status = FormStatus.REJECTED
         form.can_resubmit = True
-        ClearanceApproval.objects.create(form=form, step=current_step, approved_by=request.user, note=note,
-                                         status='rejected')
+        ClearanceApproval.objects.create(
+            form=form,
+            step=current_step,
+            approved_by=request.user,
+            note=note,
+            status='rejected'
+        )
         form.save()
+
+        # ✅ Dynamic notification for rejection
+        if student_user:
+            Notification.objects.create(
+                user=student_user,
+                title=f"Clearance Rejected by {office_name} ❌",
+                message=(
+                    f"Your clearance was rejected by {office_name}. "
+                    f"Reason: {note or 'Please check with the office and resubmit.'}"
+                ),
+                type='error'
+            )
+
         return Response({'message': 'Rejected successfully.'})
 
-    ClearanceApproval.objects.create(form=form, step=current_step, approved_by=request.user, note=note,
-                                     status='approved')
+    ClearanceApproval.objects.create(
+        form=form,
+        step=current_step,
+        approved_by=request.user,
+        note=note,
+        status='approved'
+    )
 
     next_step = get_next_workflow_step(form)
 
     if next_step:
         form.current_step = next_step
         form.save()
+
+        # ✅ Dynamic notification for approval + next office
+        if student_user:
+            Notification.objects.create(
+                user=student_user,
+                title=f"Clearance Approved by {office_name} ✅",
+                message=(
+                    f"Your clearance was approved by {office_name}. "
+                    f"Next office: {next_step.name}."
+                ),
+                type='success'
+            )
+
         return Response({
             'message': f'Approved! Moved to {next_step.name}.',
             'status': form.overall_status,
@@ -291,6 +329,19 @@ def staff_action(request, form_id):
         form.current_step = None
         form.overall_status = FormStatus.CLEARED_BY_REGISTRAR
         form.save()
+
+        # ✅ Dynamic notification for final clearance
+        if student_user:
+            Notification.objects.create(
+                user=student_user,
+                title="University Clearance Completed 🎉",
+                message=(
+                    f"Final clearance granted by {office_name}. "
+                    f"You can now download your Digital Certificate."
+                ),
+                type='success'
+            )
+
         return Response({
             'message': 'Final clearance granted!',
             'status': form.overall_status,
@@ -435,7 +486,6 @@ def public_track(request):
 
     form = None
 
-    # ✅ Case 1: QR code reference e.g. MAU-CLR-2026-00001
     candidate = cert_query or (id_number if id_number.upper().startswith('MAU-CLR-') else '')
     if candidate:
         parts = candidate.split('-')
@@ -445,7 +495,6 @@ def public_track(request):
         except (ValueError, IndexError):
             form = None
 
-    # ✅ Case 2: Student ID number e.g. AAA1234
     if not form and id_number:
         form = ClearanceForm.objects.filter(
             id_number__iexact=id_number
