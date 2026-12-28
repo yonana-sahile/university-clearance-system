@@ -3,14 +3,31 @@ from django.utils.timesince import timesince
 from .models import (
     ClearanceForm, Dispute, Appointment, WorkflowStep,
     ClearanceApproval, ChecklistItem, PropertyExitPass,
-    Notification  # ✅ NEW: Imported Notification model
+    Notification
 )
+from accounts.models import normalize_role  # ✅ ADD THIS
 
 
 class WorkflowStepSerializer(serializers.ModelSerializer):
     class Meta:
         model = WorkflowStep
         fields = '__all__'
+
+    def validate_role_required(self, value):
+        return normalize_role(value)
+
+    def validate_name(self, value):
+        return (value or '').strip()
+
+    def validate_order(self, value):
+        # Prevent negative or zero order
+        try:
+            v = int(value)
+        except (TypeError, ValueError):
+            raise serializers.ValidationError('Order must be a positive integer.')
+        if v < 1:
+            raise serializers.ValidationError('Order must be at least 1.')
+        return v
 
 
 class ClearanceApprovalSerializer(serializers.ModelSerializer):
@@ -27,13 +44,12 @@ class ClearanceFormSerializer(serializers.ModelSerializer):
     student_id = serializers.IntegerField(source='student.id', read_only=True)
     building = serializers.SerializerMethodField()
 
-    # ✅ Nest the dynamic step and approvals history
     current_step = WorkflowStepSerializer(read_only=True)
     approvals = ClearanceApprovalSerializer(many=True, read_only=True)
 
     class Meta:
         model = ClearanceForm
-        fields = '__all__'  # ✅ This automatically includes pre_clearance_checks
+        fields = '__all__'
 
     def get_building(self, obj):
         if not obj.building:
@@ -67,6 +83,21 @@ class ChecklistItemSerializer(serializers.ModelSerializer):
         model = ChecklistItem
         fields = '__all__'
 
+    def validate_role(self, value):
+        return normalize_role(value)
+
+    def validate_label(self, value):
+        return (value or '').strip()
+
+    def validate_order(self, value):
+        try:
+            v = int(value)
+        except (TypeError, ValueError):
+            raise serializers.ValidationError('Order must be a positive integer.')
+        if v < 1:
+            raise serializers.ValidationError('Order must be at least 1.')
+        return v
+
 
 class PropertyExitPassSerializer(serializers.ModelSerializer):
     student_name = serializers.CharField(source='student.full_name', read_only=True)
@@ -78,10 +109,9 @@ class PropertyExitPassSerializer(serializers.ModelSerializer):
         fields = '__all__'
 
 
-# ✅ NEW: Notification Serializer
 class NotificationSerializer(serializers.ModelSerializer):
     time = serializers.SerializerMethodField()
-    read = serializers.BooleanField(source='is_read') # Maps 'is_read' to 'read' for the frontend
+    read = serializers.BooleanField(source='is_read')
 
     class Meta:
         model = Notification
