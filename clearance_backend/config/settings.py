@@ -112,6 +112,9 @@ STATICFILES_STORAGE = 'whitenoise.storage.CompressedManifestStaticFilesStorage'
 MEDIA_URL = '/media/'
 MEDIA_ROOT = BASE_DIR / 'media'
 
+# ✅ Document Locker: allow 10MB student uploads (+ form fields headroom)
+DATA_UPLOAD_MAX_MEMORY_SIZE = 15 * 1024 * 1024   # 15MB non-file body limit
+
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
 
 REST_FRAMEWORK = {
