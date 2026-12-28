@@ -11,6 +11,16 @@ import './LoginPage.css';
 
 const { Title, Text } = Typography;
 
+// ✅ Normalizes any role string: "Sport Officer", "Sport_Officer" -> "sport_officer"
+//    Must match backend accounts.models.normalize_role exactly.
+const normalizeRole = (value: string) =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+
 export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,10 +36,12 @@ export default function LoginPage() {
   const [clearanceReleased, setClearanceReleased] = useState<boolean>(false);
   const [settingsLoading, setSettingsLoading] = useState<boolean>(true);
 
-  const isStudent = selectedRole === 'student';
+  const isStudent = normalizeRole(selectedRole) === 'student';
 
   // ✅ Helper to format role strings into beautiful labels
+  //    Normalizes first so "Sport Officer" and "sport_officer" both hit the map.
   const formatRoleLabel = (roleValue: string) => {
+    const normalized = normalizeRole(roleValue);
     const roleMap: Record<string, string> = {
       student: '🎓 Student',
       departmenthead: '🏢 Department Head',
@@ -38,6 +50,7 @@ export default function LoginPage() {
       dormitory: '🏠 Dormitory Manager',
       psychology: '🧠 Counseling / Psychology',
       sportmaster: '🏆 Sport Master',
+      sport_officer: '⚽ Sport Officer',
       campuspolice: '👮 Campus Police',
       cooperationsharing: '🤝 Cooperation & Sharing',
       dopcordinator: '📜 Degree Program Coordinator',
@@ -45,8 +58,10 @@ export default function LoginPage() {
       registrar: '🎓 Registrar Office',
       admin: '⚙️ System Administrator',
     };
-    // If it's a known role, use the map. If it's a custom role (like supermarket), format it dynamically.
-    return roleMap[roleValue] || `🛡️ ${roleValue.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}`;
+    // If it's a known role, use the map. If it's a custom role (like supermarket),
+    // format it dynamically from the normalized slug.
+    return roleMap[normalized] ||
+      `🛡️ ${normalized.replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase())}`;
   };
 
   // ✅ Fetch Global Lock Status & Dynamic Roles
@@ -67,11 +82,20 @@ export default function LoginPage() {
     apiFetch('public/roles')
       .then((data) => {
         if (Array.isArray(data)) {
-          const formattedRoles = data.map((r: string) => ({
-            label: formatRoleLabel(r),
-            value: r,
-          }));
-          setRoles(formattedRoles);
+          // ✅ Normalize + dedupe so "Sport Officer" and "sport_officer"
+          //    collapse into a single dropdown entry.
+          const uniqueRoles = Array.from(
+            new Map(
+              data.map((r: string) => {
+                const value = normalizeRole(r);
+                return [value, { label: formatRoleLabel(value), value }] as [
+                  string,
+                  { label: string; value: string }
+                ];
+              })
+            ).values()
+          );
+          setRoles(uniqueRoles);
         }
       })
       .catch((err) => {
@@ -88,10 +112,14 @@ export default function LoginPage() {
     setLoading(true);
     setError(null);
     try {
+      // ✅ Normalize the selected role before sending so backend comparison
+      //    (normalize_role(user.role) != normalize_role(selected_role)) matches.
+      const normalizedSelectedRole = normalizeRole(selectedRole);
+
       const payload = {
-        role: selectedRole,
+        role: normalizedSelectedRole,
         username: values.identifier,
-        email: isStudent ? values.identifier : undefined,
+        email: normalizedSelectedRole === 'student' ? values.identifier : undefined,
         password: values.password,
       };
 
@@ -110,6 +138,7 @@ export default function LoginPage() {
           cafeteria: '/cafeteria',
           psychology: '/psychology',
           sportmaster: '/sportmaster',
+          sport_officer: '/sport_officer',
           campuspolice: '/campuspolice',
           cooperationsharing: '/cooperationsharing',
           dopcordinator: '/dopcordinator',
@@ -119,10 +148,11 @@ export default function LoginPage() {
           admin: '/admin',
         };
 
-        // ✅ Navigate based on the ACTUAL backend role, not just the dropdown
-        const actualRole = res.user.role || selectedRole;
+        // ✅ Navigate based on the ACTUAL backend role, not just the dropdown.
+        //    Normalize in case backend ever returns a non-canonical value.
+        const actualRole = normalizeRole(res.user.role || normalizedSelectedRole);
 
-        // If it's a custom role (e.g., supermarket), send them to the dynamic route
+        // If it's a custom role (e.g., hotel_officer), send them to the dynamic route
         const destination = roleRoutes[actualRole] || `/${actualRole}`;
         navigate(destination);
       }
