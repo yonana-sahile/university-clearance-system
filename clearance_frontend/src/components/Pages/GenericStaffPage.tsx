@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { useParams } from 'react-router-dom';
 import { Card, Table, Tag, Button, Input, Typography, message, Modal, Space } from 'antd';
 import { CheckOutlined, SearchOutlined, CheckCircleOutlined } from '@ant-design/icons';
 import { apiFetch, getSession } from '../../utils/api';
@@ -6,6 +7,16 @@ import type { ClearanceForm } from '../../types';
 import StaffChecklistManager from '../Staff/StaffChecklistManager';
 
 const { Title, Text, Paragraph } = Typography;
+
+// ✅ Normalizes any role string: "Sport Officer", "Sport_Officer" -> "sport_officer"
+//    Must match backend accounts.models.normalize_role exactly.
+const normalizeRole = (value: string) =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
 
 export default function GenericStaffPage() {
   const [forms, setForms] = useState<ClearanceForm[]>([]);
@@ -16,8 +27,19 @@ export default function GenericStaffPage() {
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
   const [selectedForm, setSelectedForm] = useState<ClearanceForm | null>(null);
 
+  // ✅ URL param fallback — if the route is /:staffRole, /:role, or
+  //    /:staffRoleName, pick the value up here. Falls back to session role.
+  const params = useParams();
   const user = getSession();
-  const roleLabel = user?.role?.replace(/_/g, ' ').toUpperCase() || 'STAFF';
+
+  const urlRole =
+    (params.staffRole as string | undefined) ||
+    (params.role as string | undefined) ||
+    (params.staffRoleName as string | undefined) ||
+    '';
+
+  const role = normalizeRole(urlRole || user?.role || '');
+  const roleLabel = role.replace(/_/g, ' ').toUpperCase() || 'STAFF';
 
   useEffect(() => {
     loadData();
