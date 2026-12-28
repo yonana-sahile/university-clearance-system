@@ -20,7 +20,6 @@ class WorkflowStepSerializer(serializers.ModelSerializer):
         return (value or '').strip()
 
     def validate_order(self, value):
-        # Prevent negative or zero order
         try:
             v = int(value)
         except (TypeError, ValueError):
@@ -108,6 +107,11 @@ class PropertyExitPassSerializer(serializers.ModelSerializer):
         model = PropertyExitPass
         fields = '__all__'
 
+    # ✅ NEW: Normalize dynamic target department (e.g. "Sport Officer" -> "sport_officer")
+    def validate_target_department(self, value):
+        v = normalize_role(value or 'dormitory')
+        return v or 'dormitory'
+
 
 class NotificationSerializer(serializers.ModelSerializer):
     time = serializers.SerializerMethodField()
@@ -121,7 +125,7 @@ class NotificationSerializer(serializers.ModelSerializer):
         return f"{timesince(obj.created_at)} ago"
 
 
-# ✅ NEW: STUDENT DOCUMENT LOCKER SERIALIZER
+# ✅ STUDENT DOCUMENT LOCKER SERIALIZER
 class StudentDocumentSerializer(serializers.ModelSerializer):
     """
     Serializer for StudentDocument. Exposes a computed `file_url` field
