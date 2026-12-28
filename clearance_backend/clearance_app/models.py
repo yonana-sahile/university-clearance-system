@@ -16,6 +16,16 @@ class WorkflowStep(models.Model):
     order = models.PositiveIntegerField()  # 1, 2, 3, 4...
     is_active = models.BooleanField(default=True)  # Admin can turn a step on/off
 
+    # ✅ NEW: Dynamic Office Directory fields (all optional)
+    building = models.CharField(max_length=200, blank=True, default='')
+    officer = models.CharField(max_length=150, blank=True, default='')
+    phone = models.CharField(max_length=50, blank=True, default='')
+    email = models.EmailField(blank=True, default='')
+    hours = models.CharField(max_length=100, blank=True, default='Mon - Fri: 8:30 AM - 5:00 PM')
+    requirements = models.TextField(blank=True, default='')
+    lat = models.FloatField(null=True, blank=True)
+    lng = models.FloatField(null=True, blank=True)
+
     class Meta:
         ordering = ['order', 'id']
 
