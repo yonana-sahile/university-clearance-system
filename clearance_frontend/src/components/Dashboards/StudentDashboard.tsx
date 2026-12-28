@@ -270,28 +270,45 @@ export default function StudentDashboard() {
     setIsCertificateOpen(true);
   };
 
-  // ✅ DYNAMIC STAGES ENGINE
+  // ✅ DYNAMIC STAGES ENGINE (now includes Office Directory fields from WorkflowStep)
   const stages = workflow.map((step) => {
     const roleKey = normalizeRole(step.role_required);
     const approval = form?.approvals?.find((a: any) => a.step === step.id && a.status === 'approved');
     const isApproved = !!approval;
     const isCurrent = form?.current_step?.id === step.id;
 
-    let phone = '+251 33 221 4000';
-    if (roleKey === 'departmenthead') phone = '+251 33 221 4050';
-    if (roleKey === 'librarian') phone = '+251 33 221 4051';
-    if (roleKey === 'cafeteria') phone = '+251 33 221 4052';
-    if (roleKey === 'psychology') phone = '+251 33 221 4053';
-    if (roleKey === 'sportmaster' || roleKey === 'sport_officer') phone = '+251 33 221 4054';
-    if (roleKey === 'campuspolice') phone = '+251 33 221 4055';
-    if (roleKey === 'cooperationsharing') phone = '+251 33 221 4056';
-    if (roleKey === 'dopcordinator') phone = '+251 33 221 4057';
-    if (roleKey === 'studentaffairs') phone = '+251 33 221 4058';
-    if (roleKey === 'dormitory') phone = '+251 33 221 4059';
+    // Fallback phone per role (used when admin hasn't set step.phone)
+    let fallbackPhone = '+251 33 221 4000';
+    if (roleKey === 'departmenthead') fallbackPhone = '+251 33 221 4050';
+    if (roleKey === 'librarian') fallbackPhone = '+251 33 221 4051';
+    if (roleKey === 'cafeteria') fallbackPhone = '+251 33 221 4052';
+    if (roleKey === 'psychology') fallbackPhone = '+251 33 221 4053';
+    if (roleKey === 'sportmaster' || roleKey === 'sport_officer') fallbackPhone = '+251 33 221 4054';
+    if (roleKey === 'campuspolice') fallbackPhone = '+251 33 221 4055';
+    if (roleKey === 'cooperationsharing') fallbackPhone = '+251 33 221 4056';
+    if (roleKey === 'dopcordinator') fallbackPhone = '+251 33 221 4057';
+    if (roleKey === 'studentaffairs') fallbackPhone = '+251 33 221 4058';
+    if (roleKey === 'dormitory') fallbackPhone = '+251 33 221 4059';
+
+    // Use admin-set phone if present; otherwise fall back to role default
+    const phone = (step as any).phone || fallbackPhone;
 
     return {
-      id: step.id, key: roleKey, title: `${step.order}. ${step.name}`,
-      office: step.name, phone, approved: isApproved, isCurrent: isCurrent,
+      id: step.id,
+      key: roleKey,
+      title: `${step.order}. ${step.name}`,
+      office: step.name,
+      phone,
+      // ✅ NEW: Office Directory fields from WorkflowStep
+      building: (step as any).building || '',
+      officer: (step as any).officer || '',
+      email: (step as any).email || '',
+      hours: (step as any).hours || '',
+      requirements: (step as any).requirements || '',
+      lat: (step as any).lat ?? null,
+      lng: (step as any).lng ?? null,
+      approved: isApproved,
+      isCurrent: isCurrent,
       note: isApproved ? approval.note : (isCurrent ? 'Awaiting action at this office...' : 'Pending previous approvals.'),
       approvedBy: isApproved ? approval.approved_by_name : null
     };
@@ -499,6 +516,13 @@ export default function StudentDashboard() {
                               <strong>Officer Note:</strong> {stage.note}
                               {stage.approvedBy && <div style={{ marginTop: 4, fontSize: 10, color: '#64748b' }}>Signed by: {stage.approvedBy}</div>}
                             </div>
+                            {/* ✅ NEW: show building + hours from workflow step if admin set them */}
+                            {(stage.building || stage.hours) && (
+                              <div style={{ fontSize: 11, color: '#475569', marginBottom: 8, display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                                {stage.building && <span>📍 {stage.building}</span>}
+                                {stage.hours && <span>🕒 {stage.hours}</span>}
+                              </div>
+                            )}
                             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 11, color: '#64748b' }}>
                               <span>📞 {stage.phone}</span>
                               <Button type="link" size="small" onClick={() => { setSelectedChatRoom({ id: 1, name: stage.title, staff_role: stage.key, staff_name: 'Office Representative', student: { id: 101, full_name: user?.full_name || 'Student', id_number: user?.id_number || '---' } }); setActiveTab('chat'); }} style={{ padding: 0, fontSize: 12, fontWeight: 600 }}>Message Office →</Button>
@@ -816,7 +840,12 @@ export default function StudentDashboard() {
         </div>
       </Modal>
 
-      <OfficeDirectoryModal open={isOfficeModalOpen} onClose={() => setIsOfficeModalOpen(false)} />
+      {/* ✅ Office Directory now receives workflow so it can render dynamic office info */}
+      <OfficeDirectoryModal
+        open={isOfficeModalOpen}
+        onClose={() => setIsOfficeModalOpen(false)}
+        workflow={workflow}
+      />
     </div>
   );
 }
