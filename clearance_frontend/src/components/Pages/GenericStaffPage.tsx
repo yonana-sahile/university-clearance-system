@@ -1,7 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
-import { Card, Table, Tag, Button, Input, Typography, message, Modal, Space } from 'antd';
-import { CheckOutlined, SearchOutlined, CheckCircleOutlined } from '@ant-design/icons';
+import {
+  Card, Table, Tag, Button, Input, Typography, message, Modal, Space, Alert
+} from 'antd';
+import {
+  CheckOutlined, SearchOutlined, CheckCircleOutlined,
+  FilePdfOutlined, EyeOutlined, CloseCircleOutlined, ClockCircleOutlined
+} from '@ant-design/icons';
 import { apiFetch, getSession } from '../../utils/api';
 import type { ClearanceForm } from '../../types';
 import StaffChecklistManager from '../Staff/StaffChecklistManager';
@@ -27,8 +32,15 @@ export default function GenericStaffPage() {
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
   const [selectedForm, setSelectedForm] = useState<ClearanceForm | null>(null);
 
-  // ✅ URL param fallback — if the route is /:staffRole, /:role, or
-  //    /:staffRoleName, pick the value up here. Falls back to session role.
+  // ✅ NEW: Document verification queue state
+  const [documents, setDocuments] = useState<any[]>([]);
+  const [docsLoading, setDocsLoading] = useState(true);
+  const [docActionLoading, setDocActionLoading] = useState<number | null>(null);
+  const [isRejectModalOpen, setIsRejectModalOpen] = useState(false);
+  const [selectedDoc, setSelectedDoc] = useState<any | null>(null);
+  const [rejectNote, setRejectNote] = useState('');
+
+  // ✅ URL param fallback — supports /:staffRole, /:role, /:staffRoleName
   const params = useParams();
   const user = getSession();
 
@@ -44,6 +56,7 @@ export default function GenericStaffPage() {
   useEffect(() => {
     loadData();
     loadStaffChecklist();
+    loadDocuments();
   }, []);
 
   const loadData = async () => {
@@ -63,6 +76,20 @@ export default function GenericStaffPage() {
       const data = await apiFetch('staff/checklist');
       setStaffChecklist(Array.isArray(data) ? data : []);
     } catch (err) { console.error(err); }
+  };
+
+  // ✅ NEW: Load documents targeted to this staff role
+  const loadDocuments = async () => {
+    setDocsLoading(true);
+    try {
+      const data = await apiFetch('staff/documents');
+      setDocuments(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      // Do not spam error if endpoint returns empty or role has no docs
+      console.error('Failed to load staff documents:', err);
+    } finally {
+      setDocsLoading(false);
+    }
   };
 
   const handleConfirmApprove = async () => {
@@ -86,6 +113,51 @@ export default function GenericStaffPage() {
     }
   };
 
+  // ✅ NEW: Verify document
+  const handleVerifyDocument = async (docId: number) => {
+    setDocActionLoading(docId);
+    try {
+      await apiFetch(`staff/documents/${docId}/action`, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'verify', note: '' }),
+      });
+      message.success('Document verified! Student has been notified.');
+      loadDocuments();
+    } catch (err: any) {
+      message.error(err.message || 'Verification failed');
+    } finally {
+      setDocActionLoading(null);
+    }
+  };
+
+  // ✅ NEW: Open reject modal
+  const openRejectModal = (doc: any) => {
+    setSelectedDoc(doc);
+    setRejectNote('');
+    setIsRejectModalOpen(true);
+  };
+
+  // ✅ NEW: Submit rejection
+  const handleRejectDocument = async () => {
+    if (!selectedDoc) return;
+    setDocActionLoading(selectedDoc.id);
+    try {
+      await apiFetch(`staff/documents/${selectedDoc.id}/action`, {
+        method: 'POST',
+        body: JSON.stringify({ action: 'reject', note: rejectNote.trim() }),
+      });
+      message.success('Document rejected. Student has been notified.');
+      setIsRejectModalOpen(false);
+      setSelectedDoc(null);
+      setRejectNote('');
+      loadDocuments();
+    } catch (err: any) {
+      message.error(err.message || 'Rejection failed');
+    } finally {
+      setDocActionLoading(null);
+    }
+  };
+
   const filtered = forms.filter(f =>
     (f.full_name || '').toLowerCase().includes(search.toLowerCase()) ||
     (f.id_number || '').toLowerCase().includes(search.toLowerCase())
@@ -99,7 +171,9 @@ export default function GenericStaffPage() {
       title: 'Status',
       dataIndex: 'overall_status',
       key: 'overall_status',
-      render: (st: string) => st === 'rejected' ? <Tag color="error">Rejected</Tag> : <Tag color="warning">Pending Review</Tag>
+      render: (st: string) => st === 'rejected'
+        ? <Tag color="error">Rejected</Tag>
+        : <Tag color="warning">Pending Review</Tag>
     },
     {
       title: 'Action',
@@ -109,7 +183,13 @@ export default function GenericStaffPage() {
           return <Text type="secondary" style={{ fontSize: 12 }}>Not at your stage</Text>;
         }
         return (
-          <Button type="primary" size="small" icon={<CheckOutlined />} onClick={() => { setSelectedForm(record); setIsConfirmModalOpen(true); }} style={{ background: '#10b981', border: 'none' }}>
+          <Button
+            type="primary"
+            size="small"
+            icon={<CheckOutlined />}
+            onClick={() => { setSelectedForm(record); setIsConfirmModalOpen(true); }}
+            style={{ background: '#10b981', border: 'none' }}
+          >
             Approve Clearance
           </Button>
         );
@@ -144,27 +224,187 @@ export default function GenericStaffPage() {
     );
   };
 
+  // ✅ Document table columns
+  const documentColumns = [
+    {
+      title: 'Document Title',
+      dataIndex: 'title',
+      key: 'title',
+      render: (text: string) => (
+        <Space>
+          <FilePdfOutlined style={{ color: '#ef4444', fontSize: 18 }} />
+          <Text strong>{text}</Text>
+        </Space>
+      ),
+    },
+    {
+      title: 'Uploaded At',
+      dataIndex: 'uploaded_at',
+      key: 'uploaded_at',
+      render: (d: string) => (
+        <Text style={{ color: '#64748b', fontSize: 12 }}>
+          {d ? new Date(d).toLocaleString() : '---'}
+        </Text>
+      ),
+    },
+    {
+      title: 'Status',
+      dataIndex: 'status',
+      key: 'status',
+      render: (status: string) => {
+        if (status === 'verified') {
+          return <Tag color="success" icon={<CheckCircleOutlined />}>Verified</Tag>;
+        }
+        if (status === 'rejected') {
+          return <Tag color="error" icon={<CloseCircleOutlined />}>Rejected</Tag>;
+        }
+        return <Tag color="warning" icon={<ClockCircleOutlined />}>Pending Review</Tag>;
+      },
+    },
+    {
+      title: 'Note',
+      dataIndex: 'note',
+      key: 'note',
+      render: (note: string) => (
+        <Text type="secondary" style={{ fontSize: 12 }}>{note || '—'}</Text>
+      ),
+    },
+    {
+      title: 'Action',
+      key: 'action',
+      render: (_: any, record: any) => (
+        <Space size={8}>
+          {record.file_url && (
+            <Button
+              size="small"
+              icon={<EyeOutlined />}
+              onClick={() => window.open(record.file_url, '_blank')}
+              style={{ borderRadius: 6 }}
+            >
+              Preview
+            </Button>
+          )}
+
+          {record.status === 'pending' && (
+            <>
+              <Button
+                size="small"
+                type="primary"
+                icon={<CheckOutlined />}
+                loading={docActionLoading === record.id}
+                onClick={() => handleVerifyDocument(record.id)}
+                style={{ background: '#10b981', border: 'none', borderRadius: 6 }}
+              >
+                Verify
+              </Button>
+              <Button
+                size="small"
+                danger
+                icon={<CloseCircleOutlined />}
+                disabled={docActionLoading === record.id}
+                onClick={() => openRejectModal(record)}
+                style={{ borderRadius: 6 }}
+              >
+                Reject
+              </Button>
+            </>
+          )}
+        </Space>
+      ),
+    },
+  ];
+
   return (
-    <div style={{ maxWidth: 1100, margin: '0 auto', padding: '32px 16px' }}>
+    <div style={{ maxWidth: 1150, margin: '0 auto', padding: '32px 16px' }}>
       <Title level={2} style={{ fontWeight: 800 }}>{roleLabel} Clearance Portal</Title>
       <Text type="secondary" style={{ display: 'block', marginBottom: 20 }}>
-        Verify student records and approve clearance
+        Verify student clearance forms, uploaded receipts/documents, and pre-clearance declarations.
       </Text>
-      <Card style={{ borderRadius: 16 }}>
-        <Input prefix={<SearchOutlined />} placeholder="Search student..." value={search} onChange={e => setSearch(e.target.value)} style={{ marginBottom: 16, maxWidth: 400, borderRadius: 10 }} />
-        <Table columns={columns} dataSource={filtered} rowKey="id" loading={loading} pagination={{ pageSize: 8 }} />
+
+      {/* 1. CLEARANCE FORMS TABLE */}
+      <Card style={{ borderRadius: 16, marginBottom: 24 }}>
+        <Title level={4} style={{ marginTop: 0 }}>Clearance Forms Waiting for Approval</Title>
+        <Input
+          prefix={<SearchOutlined />}
+          placeholder="Search student..."
+          value={search}
+          onChange={e => setSearch(e.target.value)}
+          style={{ marginBottom: 16, maxWidth: 400, borderRadius: 10 }}
+        />
+        <Table
+          columns={columns}
+          dataSource={filtered}
+          rowKey="id"
+          loading={loading}
+          pagination={{ pageSize: 8 }}
+        />
       </Card>
 
+      {/* 2. ✅ NEW: STUDENT DOCUMENT LOCKER QUEUE */}
+      <Card style={{ borderRadius: 16, marginBottom: 24 }}>
+        <Title level={4} style={{ marginTop: 0 }}>Uploaded Student Documents / Receipts</Title>
+        <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
+          Documents uploaded by students specifically targeting <strong>{roleLabel}</strong>.
+        </Text>
+        <Table
+          columns={documentColumns}
+          dataSource={documents}
+          rowKey="id"
+          loading={docsLoading}
+          pagination={{ pageSize: 6 }}
+          locale={{ emptyText: `No documents uploaded for ${roleLabel} yet.` }}
+        />
+      </Card>
+
+      {/* 3. CHECKLIST MANAGER */}
+      <StaffChecklistManager />
+
+      {/* APPROVE CLEARANCE MODAL */}
       <Modal
         title={<Space><CheckCircleOutlined style={{ color: '#10b981' }} /><span>Confirm {roleLabel} Clearance</span></Space>}
-        open={isConfirmModalOpen} onCancel={() => setIsConfirmModalOpen(false)} onOk={handleConfirmApprove}
-        okText="Confirm Approval" okButtonProps={{ style: { background: '#10b981', border: 'none' }, loading: approving === selectedForm?.id }}
+        open={isConfirmModalOpen}
+        onCancel={() => setIsConfirmModalOpen(false)}
+        onOk={handleConfirmApprove}
+        okText="Confirm Approval"
+        okButtonProps={{ style: { background: '#10b981', border: 'none' }, loading: approving === selectedForm?.id }}
       >
         <Paragraph>Are you sure you want to clear the record for <strong>{selectedForm?.full_name}</strong>?</Paragraph>
         {renderStudentDeclarations(selectedForm)}
       </Modal>
 
-      <StaffChecklistManager />
+      {/* ✅ NEW: REJECT DOCUMENT MODAL */}
+      <Modal
+        title={<Space><CloseCircleOutlined style={{ color: '#ef4444' }} /><span>Reject Uploaded Document</span></Space>}
+        open={isRejectModalOpen}
+        onCancel={() => {
+          setIsRejectModalOpen(false);
+          setSelectedDoc(null);
+          setRejectNote('');
+        }}
+        onOk={handleRejectDocument}
+        okText="Confirm Rejection"
+        okButtonProps={{
+          danger: true,
+          loading: docActionLoading === selectedDoc?.id,
+        }}
+      >
+        <Paragraph>
+          Rejecting document: <strong>{selectedDoc?.title}</strong>
+        </Paragraph>
+        <Alert
+          type="warning"
+          showIcon
+          title="Student Notification"
+          description="The student will receive a notification with your rejection note and can re-upload a corrected file."
+          style={{ marginBottom: 12, borderRadius: 8 }}
+        />
+        <Input.TextArea
+          rows={3}
+          placeholder="Reason for rejection (e.g. blurry receipt, wrong office, missing signature)"
+          value={rejectNote}
+          onChange={e => setRejectNote(e.target.value)}
+        />
+      </Modal>
     </div>
   );
 }

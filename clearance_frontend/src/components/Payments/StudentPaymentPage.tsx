@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Card, Row, Col, Typography, Form, Input, Button, Select, Table, Tag, message, Divider
 } from 'antd';
@@ -10,18 +10,80 @@ import type { PaymentMethod, PaymentRecord } from '../../types';
 
 const { Title, Text, Paragraph } = Typography;
 
+const normalizeRole = (value: string) =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+
+const FALLBACK_DEPARTMENTS = [
+  { label: '📚 Library Overdue Book Fine', value: 'librarian' },
+  { label: '🏠 Dormitory Room Damage Fee', value: 'dormitory' },
+  { label: '🍽️ Cafeteria Ticket Due', value: 'cafeteria' },
+  { label: '⚽ Sports Equipment Loss', value: 'sport_officer' },
+];
+
+const ROLE_ICONS: Record<string, string> = {
+  librarian: '📚',
+  cooperationsharing: '📄',
+  departmenthead: '🎓',
+  dormitory: '🏠',
+  cafeteria: '🍽️',
+  campuspolice: '🛡️',
+  psychology: '🧠',
+  sport_officer: '⚽',
+  sportmaster: '⚽',
+  dopcordinator: '📜',
+  studentaffairs: '🏛️',
+  registrar: '🎓',
+};
+
 export default function StudentPaymentPage() {
   const [methods, setMethods] = useState<PaymentMethod[]>([]);
   const [selectedMethod, setSelectedMethod] = useState<PaymentMethod | null>(null);
   const [payments, setPayments] = useState<PaymentRecord[]>([]);
+  const [workflow, setWorkflow] = useState<any[]>([]);
   const [loading, setLoading] = useState(false);
+  const [chapaLoading, setChapaLoading] = useState(false);
   const [form] = Form.useForm();
   const user = getSession();
 
   useEffect(() => {
     loadPaymentData();
+    loadWorkflow();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  const loadWorkflow = async () => {
+    try {
+      const res = await apiFetch('student/dashboard');
+      setWorkflow(res?.workflow || []);
+    } catch (err) {
+      console.error('Failed to load workflow', err);
+    }
+  };
+
+  // ✅ Dynamic department options from active workflow steps
+  const departmentOptions = useMemo(() => {
+    const dynamic = Array.from(
+      new Map(
+        (workflow || [])
+          .filter((step) => step && step.is_active !== false)
+          .map((step) => {
+            const value = normalizeRole(step.role_required);
+            if (!value || value === 'student' || value === 'admin') return null;
+            const icon = ROLE_ICONS[value] || '🏢';
+            const label = `${icon} ${step.name || value.replace(/_/g, ' ').toUpperCase()}`;
+            return [value, { label, value }];
+          })
+          .filter(Boolean) as [string, { label: string; value: string }][]
+      ).values()
+    );
+
+    return dynamic.length > 0 ? dynamic : FALLBACK_DEPARTMENTS;
+  }, [workflow]);
 
   const loadPaymentData = async () => {
     setLoading(true);
@@ -54,28 +116,30 @@ export default function StudentPaymentPage() {
     message.success('Account number copied to clipboard!');
   };
 
-  // ✅ NEW: AUTOMATED CHAPA PAYMENT
+  // ✅ Dynamic Chapa payment using currently selected form values
   const handleChapaPayment = async () => {
-    setLoading(true);
     try {
+      const values = await form.validateFields(['department_type', 'amount']);
+      setChapaLoading(true);
+
       const data = await apiFetch('payment/initiate-chapa', {
         method: 'POST',
         body: JSON.stringify({
-          amount: 350,
-          department_type: 'library',
+          amount: Number(values.amount || 350),
+          department_type: normalizeRole(values.department_type),
         }),
       });
 
-      // Redirect the student to the Chapa Checkout page
       if (data.checkout_url) {
         window.location.href = data.checkout_url;
       } else {
         message.error('Failed to get checkout URL.');
       }
     } catch (err: any) {
+      if (err?.errorFields) return; // form validation error already shown
       message.error(err.message || 'Failed to start automated payment.');
     } finally {
-      setLoading(false);
+      setChapaLoading(false);
     }
   };
 
@@ -87,12 +151,12 @@ export default function StudentPaymentPage() {
         body: JSON.stringify({
           student_id: user?.id_number || 'AAA1234',
           student_name: user?.full_name || 'Yonas Sahile',
-          department_type: values.department_type,
-          amount: values.amount,
+          department_type: normalizeRole(values.department_type),
+          amount: Number(values.amount),
           payment_method_id: selectedMethod?.id,
           transaction_id: values.transaction_id,
-          phone_number: values.phone_number
-        })
+          phone_number: values.phone_number,
+        }),
       });
 
       message.success('Payment receipt submitted for department verification!');
@@ -110,19 +174,23 @@ export default function StudentPaymentPage() {
       title: 'Transaction Reference',
       dataIndex: 'transaction_id',
       key: 'transaction_id',
-      render: (txt: string) => <Text strong style={{ color: '#2563eb' }}>{txt}</Text>
+      render: (txt: string) => <Text strong style={{ color: '#2563eb' }}>{txt}</Text>,
     },
     {
       title: 'Department',
       dataIndex: 'department_type',
       key: 'department_type',
-      render: (d: string) => <Tag color="blue">{d?.toUpperCase()}</Tag>
+      render: (d: string) => {
+        const norm = normalizeRole(d);
+        const found = departmentOptions.find((o) => o.value === norm);
+        return <Tag color="blue">{found?.label || norm.toUpperCase()}</Tag>;
+      },
     },
     {
       title: 'Amount (ETB)',
       dataIndex: 'amount',
       key: 'amount',
-      render: (amt: number) => <Text strong>{amt} ETB</Text>
+      render: (amt: number) => <Text strong>{amt} ETB</Text>,
     },
     {
       title: 'Status',
@@ -132,13 +200,13 @@ export default function StudentPaymentPage() {
         if (st === 'verified') return <Tag color="success"><CheckCircleOutlined /> Verified</Tag>;
         if (st === 'rejected') return <Tag color="error">Rejected</Tag>;
         return <Tag color="warning"><ClockCircleOutlined /> Pending Verification</Tag>;
-      }
+      },
     },
     {
       title: 'Date Submitted',
       dataIndex: 'payment_date',
-      key: 'payment_date'
-    }
+      key: 'payment_date',
+    },
   ];
 
   return (
@@ -148,17 +216,17 @@ export default function StudentPaymentPage() {
           Department Fee & Dues Payment Portal
         </Title>
         <Text type="secondary" style={{ fontSize: 16 }}>
-          Settle library fines, dormitory damage, or cafeteria dues directly via Mobile Money or Bank Transfer
+          Settle fines, damage fees, or department dues directly via Mobile Money or Bank Transfer
         </Text>
       </div>
 
-      {/* ✅ NEW: AUTOMATED PAYMENT CARD */}
+      {/* ✅ AUTOMATED PAYMENT CARD (uses selected department/amount from form) */}
       <Card
         style={{
           borderRadius: 16,
           marginBottom: 24,
           background: 'linear-gradient(135deg, #1e3a8a 0%, #3b82f6 100%)',
-          border: 'none'
+          border: 'none',
         }}
         styles={{ body: { padding: '28px 24px' } }}
       >
@@ -168,7 +236,7 @@ export default function StudentPaymentPage() {
               Pay Instantly Online
             </Title>
             <Text style={{ color: '#bfdbfe', fontSize: 14 }}>
-              Skip the manual upload. Pay securely with Telebirr, CBE Birr, or Card. Your clearance will be automatically updated.
+              Select the department & amount below first, then click Pay Now. Payment updates clearance automatically.
             </Text>
           </Col>
           <Col xs={24} md={8} style={{ textAlign: 'right' }}>
@@ -176,7 +244,7 @@ export default function StudentPaymentPage() {
               type="primary"
               size="large"
               icon={<RocketOutlined />}
-              loading={loading}
+              loading={chapaLoading}
               onClick={handleChapaPayment}
               style={{
                 height: 48,
@@ -185,7 +253,7 @@ export default function StudentPaymentPage() {
                 border: 'none',
                 fontWeight: 700,
                 boxShadow: '0 4px 12px rgba(16, 185, 129, 0.4)',
-                width: '100%'
+                width: '100%',
               }}
             >
               Pay Now (Automated)
@@ -206,8 +274,8 @@ export default function StudentPaymentPage() {
               <Select
                 size="large"
                 value={selectedMethod?.id}
-                onChange={(id) => setSelectedMethod(methods.find(m => m.id === id) || null)}
-                options={methods.map(m => ({ label: m.name, value: m.id }))}
+                onChange={(id) => setSelectedMethod(methods.find((m) => m.id === id) || null)}
+                options={methods.map((m) => ({ label: m.name, value: m.id }))}
                 style={{ borderRadius: 10 }}
               />
             </Form.Item>
@@ -241,18 +309,18 @@ export default function StudentPaymentPage() {
               form={form}
               layout="vertical"
               onFinish={handleSubmitPayment}
-              initialValues={{ amount: 350, department_type: 'library' }}
+              initialValues={{ amount: 350, department_type: departmentOptions[0]?.value }}
             >
-              <Form.Item name="department_type" label="Department Due Requiring Clearance" rules={[{ required: true }]}>
+              <Form.Item
+                name="department_type"
+                label="Department Due Requiring Clearance"
+                rules={[{ required: true, message: 'Please select department' }]}
+              >
                 <Select
                   size="large"
-                  options={[
-                    { label: '📚 Library Overdue Book Fine', value: 'library' },
-                    { label: '🏠 Dormitory Room Damage Fee', value: 'dormitory' },
-                    { label: '🍽️ Cafeteria Ticket Due', value: 'cafeteria' },
-                    { label: '🏆 Sports Equipment Loss', value: 'sportmaster' }
-                  ]}
+                  options={departmentOptions}
                   style={{ borderRadius: 10 }}
+                  placeholder="Select department"
                 />
               </Form.Item>
 
@@ -281,7 +349,7 @@ export default function StudentPaymentPage() {
                   background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
                   fontWeight: 700,
                   border: 'none',
-                  marginTop: 8
+                  marginTop: 8,
                 }}
               >
                 Submit Receipt for Verification

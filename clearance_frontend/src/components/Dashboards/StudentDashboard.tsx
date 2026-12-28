@@ -590,7 +590,7 @@ export default function StudentDashboard() {
           {
             key: 'locker',
             label: <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}><FileDoneOutlined style={{ color: '#6366f1' }} /> Document Locker</span>,
-            children: <DocumentLocker user={user} form={form} />
+            children: <DocumentLocker user={user} form={form} workflow={workflow} />
           },
           {
             key: 'apply',
@@ -623,7 +623,7 @@ export default function StudentDashboard() {
           {
             key: 'disputes',
             label: <span style={{ display: 'flex', alignItems: 'center', gap: 6, fontWeight: 600 }}><WarningOutlined style={{ color: '#f59e0b' }} /> Disputes</span>,
-            children: <DisputeAppealSection user={user} form={form} onFormUpdated={loadStudentForm} />
+            children: <DisputeAppealSection user={user} form={form} workflow={workflow} onFormUpdated={loadStudentForm} />
           },
           {
             key: 'queue',
