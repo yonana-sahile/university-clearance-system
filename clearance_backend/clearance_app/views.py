@@ -19,6 +19,18 @@ from accounts.models import SystemSetting, normalize_role
 
 
 # ============================================================
+# HELPER: Safely coerce a value to float (or None on failure)
+# ============================================================
+def _parse_float(value):
+    try:
+        if value is None or value == '':
+            return None
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+# ============================================================
 # HELPER FUNCTION: DYNAMIC NEXT STEP
 # ============================================================
 def get_next_workflow_step(form):
@@ -316,7 +328,20 @@ def admin_workflow_steps(request):
         except (TypeError, ValueError):
             requested_order = len(steps) + 1
 
-        new_step = WorkflowStep(name=name, role_required=role, order=0)
+        # ✅ Office Directory fields (all optional)
+        new_step = WorkflowStep(
+            name=name,
+            role_required=role,
+            order=0,
+            building=(request.data.get('building') or '').strip(),
+            officer=(request.data.get('officer') or '').strip(),
+            phone=(request.data.get('phone') or '').strip(),
+            email=(request.data.get('email') or '').strip(),
+            hours=(request.data.get('hours') or 'Mon - Fri: 8:30 AM - 5:00 PM').strip(),
+            requirements=(request.data.get('requirements') or '').strip(),
+            lat=_parse_float(request.data.get('lat')),
+            lng=_parse_float(request.data.get('lng')),
+        )
         index = min(max(requested_order - 1, 0), len(steps))
         steps.insert(index, new_step)
         new_step.save()
@@ -357,6 +382,25 @@ def admin_workflow_step_detail(request, pk):
                 step.role_required = normalize_role(request.data.get('role_required')) or step.role_required
             if 'is_active' in request.data:
                 step.is_active = bool(request.data.get('is_active'))
+
+            # ✅ Office Directory fields (all optional)
+            if 'building' in request.data:
+                step.building = (request.data.get('building') or '').strip()
+            if 'officer' in request.data:
+                step.officer = (request.data.get('officer') or '').strip()
+            if 'phone' in request.data:
+                step.phone = (request.data.get('phone') or '').strip()
+            if 'email' in request.data:
+                step.email = (request.data.get('email') or '').strip()
+            if 'hours' in request.data:
+                step.hours = (request.data.get('hours') or '').strip()
+            if 'requirements' in request.data:
+                step.requirements = (request.data.get('requirements') or '').strip()
+            if 'lat' in request.data:
+                step.lat = _parse_float(request.data.get('lat'))
+            if 'lng' in request.data:
+                step.lng = _parse_float(request.data.get('lng'))
+
             step.save()
 
             if 'order' in request.data:
