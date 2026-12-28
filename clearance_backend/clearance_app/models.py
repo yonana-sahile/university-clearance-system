@@ -1,6 +1,6 @@
 from django.db import models
 from django.conf import settings
-from accounts.models import Building
+from accounts.models import Building, normalize_role
 
 
 class FormStatus(models.TextChoices):
@@ -17,7 +17,12 @@ class WorkflowStep(models.Model):
     is_active = models.BooleanField(default=True)  # Admin can turn a step on/off
 
     class Meta:
-        ordering = ['order']
+        ordering = ['order', 'id']
+
+    def save(self, *args, **kwargs):
+        if self.role_required:
+            self.role_required = normalize_role(self.role_required)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.order}. {self.name} ({self.role_required})"
@@ -148,7 +153,12 @@ class ChecklistItem(models.Model):
     is_active = models.BooleanField(default=True)
 
     class Meta:
-        ordering = ['order']
+        ordering = ['order', 'id']
+
+    def save(self, *args, **kwargs):
+        if self.role:
+            self.role = normalize_role(self.role)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"[{self.role}] {self.label}"
