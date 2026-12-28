@@ -374,7 +374,7 @@ export default function StudentDashboard() {
     const dbItems = dynamicChecklist
       .filter((item: any) => normalizeRole(item.role) === role && item.is_active !== false)
       .map((item: any) => ({
-        key: `item_${item.id}`,  // 🔑 matches GenericStaffPage checks[`item_${id}`]
+        key: `item_${item.id}`,
         id: item.id,
         label: item.label,
         desc: item.description || '',
@@ -415,6 +415,19 @@ export default function StudentDashboard() {
       default: return <Tag color="processing" style={{ fontSize: 13, padding: '5px 14px', borderRadius: 20, fontWeight: 700 }}>⏳ Sequential Review In Progress ({approvedCount}/{totalSteps} Cleared)</Tag>;
     }
   };
+
+  // ✅ Official Certificate ID + Verification URL (for QR Pass / Certificate / Dossier)
+  const certYear = form?.created_at
+    ? new Date(form.created_at).getFullYear()
+    : new Date().getFullYear();
+
+  const certificateId = form?.id
+    ? `MAU-CLR-${certYear}-${String(form.id).padStart(5, '0')}`
+    : `MAU-CLR-${certYear}-${user?.id_number || '00000'}`;
+
+  const qrVerifyUrl = form?.id
+    ? `${window.location.origin}/verify-certificate?id=${encodeURIComponent(certificateId)}`
+    : `${window.location.origin}/verify-certificate?id=${encodeURIComponent(user?.id_number || '')}`;
 
   const ep = exitPass;
   const epCardBg = !ep ? '#fff'
@@ -466,7 +479,7 @@ export default function StudentDashboard() {
             </div>
             <div style={{ marginTop: 16, display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               {getStatusBadge(form?.overall_status)}
-              <Tag color="cyan" style={{ borderRadius: 20, padding: '4px 12px' }}>Ref: #CLR-2026-{(form?.id || 1001)}</Tag>
+              <Tag color="cyan" style={{ borderRadius: 20, padding: '4px 12px' }}>Ref: #CLR-{certYear}-{(form?.id || 1001)}</Tag>
             </div>
           </Col>
           <Col xs={24} md={9} style={{ textAlign: 'right' }}>
@@ -736,7 +749,6 @@ export default function StudentDashboard() {
                           </span>
                         </Title>
 
-                        {/* ✅ Dynamic target office label */}
                         <Tag color="blue" style={{ marginTop: 6, borderRadius: 8 }}>
                           Target Office: {getExitPassOfficeLabel(exitPass.target_department)}
                         </Tag>
@@ -837,7 +849,6 @@ export default function StudentDashboard() {
         )}
 
         <Form form={exitPassForm} layout="vertical" onFinish={handleSubmitExitPass} initialValues={{ items: [{}] }}>
-          {/* ✅ Dynamic Target Office / Department selector */}
           <Form.Item
             name="target_department"
             label="Select Target University Office / Gate Check Office"
@@ -882,12 +893,47 @@ export default function StudentDashboard() {
         </Form>
       </Modal>
 
-      <Modal title="Student Quick Verification QR Pass" open={isQRModalOpen} onCancel={() => setIsQRModalOpen(false)} footer={[<Button key="close" type="primary" onClick={() => setIsQRModalOpen(false)}>Close</Button>]} centered>
+      {/* ✅ UPDATED: STUDENT QUICK VERIFICATION QR PASS (real verifiable URL + cert ref) */}
+      <Modal
+        title="Student Quick Verification QR Pass"
+        open={isQRModalOpen}
+        onCancel={() => setIsQRModalOpen(false)}
+        centered
+        footer={[
+          <Button
+            key="verify"
+            type="primary"
+            onClick={() => window.open(qrVerifyUrl, '_blank')}
+            style={{ borderRadius: 8 }}
+          >
+            Open Verification Page
+          </Button>,
+          <Button key="close" onClick={() => setIsQRModalOpen(false)} style={{ borderRadius: 8 }}>
+            Close
+          </Button>,
+        ]}
+      >
         <div style={{ textAlign: 'center', padding: '20px 10px' }}>
-          <div style={{ padding: 16, background: '#ffffff', borderRadius: 16, display: 'inline-block', boxShadow: '0 4px 14px rgba(0,0,0,0.08)' }}><QRCodeSVG value={`MAU-CLR-2026-${user?.id_number || '---'}-${user?.full_name || 'Student'}`} size={180} /></div>
+          <div style={{ padding: 16, background: '#ffffff', borderRadius: 16, display: 'inline-block', boxShadow: '0 4px 14px rgba(0,0,0,0.08)' }}>
+            <QRCodeSVG value={qrVerifyUrl} size={180} level="M" />
+          </div>
           <Title level={4} style={{ marginTop: 16, marginBottom: 4 }}>{user?.full_name || 'Student'}</Title>
-          <Text type="secondary" style={{ display: 'block', fontSize: 13 }}>ID: {user?.id_number || '---'} • {user?.department_name || '---'}</Text>
-          <Tag color={isFullyCleared ? 'success' : 'warning'} style={{ marginTop: 10, borderRadius: 12 }}>Status: {isFullyCleared ? '100% Cleared' : `${approvedCount} of ${totalSteps} Approved`}</Tag>
+          <Text type="secondary" style={{ display: 'block', fontSize: 13 }}>
+            ID: {user?.id_number || '---'} • {user?.department_name || '---'}
+          </Text>
+          <div style={{ marginTop: 10 }}>
+            <Text copyable style={{ fontSize: 12, color: '#1e3a8a', fontWeight: 700 }}>
+              {certificateId}
+            </Text>
+          </div>
+          <Tag color={isFullyCleared ? 'success' : 'warning'} style={{ marginTop: 10, borderRadius: 12 }}>
+            Status: {isFullyCleared ? '100% Cleared' : `${approvedCount} of ${totalSteps} Approved`}
+          </Tag>
+          <div style={{ marginTop: 8 }}>
+            <Text type="secondary" style={{ fontSize: 11 }}>
+              Scan QR or click Verify to open official registrar portal
+            </Text>
+          </div>
         </div>
       </Modal>
 
