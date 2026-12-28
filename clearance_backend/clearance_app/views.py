@@ -1,8 +1,9 @@
 import random
+from django.db import transaction
+from django.utils import timezone
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
-from django.utils import timezone
 
 from .models import (
     ClearanceForm, FormStatus, Dispute, Appointment,
@@ -14,7 +15,7 @@ from .serializers import (
     WorkflowStepSerializer, ChecklistItemSerializer, PropertyExitPassSerializer,
     NotificationSerializer  # ✅ NEW
 )
-from accounts.models import SystemSetting
+from accounts.models import SystemSetting, normalize_role
 
 
 # ============================================================
@@ -24,15 +25,15 @@ def get_next_workflow_step(form):
     last_approval = form.approvals.filter(
         status='approved',
         step__isnull=False
-    ).order_by('-step__order').first()
+    ).order_by('-step__order', '-step_id').first()
 
     if last_approval and last_approval.step:
         return WorkflowStep.objects.filter(
             is_active=True,
             order__gt=last_approval.step.order
-        ).order_by('order').first()
+        ).order_by('order', 'id').first()
     else:
-        return WorkflowStep.objects.filter(is_active=True).order_by('order').first()
+        return WorkflowStep.objects.filter(is_active=True).order_by('order', 'id').first()
 
 
 # ============================================================
@@ -46,7 +47,7 @@ def student_dashboard(request):
         id_number=request.user.id_number
     ).order_by('-id')
 
-    workflow = WorkflowStep.objects.filter(is_active=True).order_by('order')
+    workflow = WorkflowStep.objects.filter(is_active=True).order_by('order', 'id')
 
     return Response({
         'forms': ClearanceFormSerializer(forms, many=True).data,
@@ -79,7 +80,7 @@ def submit_form(request):
             status=403
         )
 
-    first_step = WorkflowStep.objects.filter(is_active=True).order_by('order').first()
+    first_step = WorkflowStep.objects.filter(is_active=True).order_by('order', 'id').first()
 
     form = ClearanceForm.objects.create(
         student=user,
@@ -199,7 +200,7 @@ def appointments(request):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def list_forms(request):
-    role = request.user.role
+    role = normalize_role(request.user.role)
 
     if role == 'student':
         forms = ClearanceForm.objects.filter(
@@ -209,7 +210,7 @@ def list_forms(request):
         forms = ClearanceForm.objects.all().order_by('-id')
     else:
         forms = ClearanceForm.objects.filter(
-            current_step__role_required=role,
+            current_step__role_required__iexact=role,
             overall_status=FormStatus.IN_PROGRESS
         ).order_by('-id')
 
@@ -239,14 +240,17 @@ def staff_action(request, form_id):
         current_step = get_next_workflow_step(form)
         form.current_step = current_step
 
-    if not current_step or (request.user.role != current_step.role_required and request.user.role != 'admin'):
+    user_role = normalize_role(request.user.role)
+    step_role = normalize_role(current_step.role_required) if current_step else ''
+
+    if not current_step or (user_role != step_role and user_role != 'admin'):
         return Response({'detail': 'You are not authorized to approve this stage.'}, status=403)
 
-    if request.user.role == 'departmenthead':
+    if user_role == 'departmenthead':
         if not request.user.department or form.department_name.lower() != request.user.department.name.lower():
             return Response({'detail': 'This form belongs to another department.'}, status=403)
 
-    if request.user.role == 'registrar':
+    if user_role == 'registrar':
         if getattr(request.user, 'college', None) and form.college.lower() != request.user.college.name.lower():
             return Response({'detail': 'This form belongs to another college.'}, status=403)
 
@@ -296,15 +300,36 @@ def admin_workflow_steps(request):
         return Response({'detail': 'Only admin allowed.'}, status=403)
 
     if request.method == 'GET':
-        steps = WorkflowStep.objects.all().order_by('order')
+        steps = WorkflowStep.objects.all().order_by('order', 'id')
         return Response(WorkflowStepSerializer(steps, many=True).data)
 
-    step = WorkflowStep.objects.create(
-        name=request.data.get('name'),
-        role_required=request.data.get('role_required'),
-        order=request.data.get('order')
-    )
-    return Response(WorkflowStepSerializer(step).data, status=201)
+    name = (request.data.get('name') or '').strip()
+    role = normalize_role(request.data.get('role_required'))
+
+    if not name or not role:
+        return Response({'detail': 'Step name and role are required.'}, status=400)
+
+    with transaction.atomic():
+        steps = list(WorkflowStep.objects.select_for_update().order_by('order', 'id'))
+
+        try:
+            requested_order = int(request.data.get('order'))
+            if requested_order < 1:
+                requested_order = 1
+        except (TypeError, ValueError):
+            requested_order = len(steps) + 1
+
+        new_step = WorkflowStep(name=name, role_required=role, order=0)
+        index = min(max(requested_order - 1, 0), len(steps))
+        steps.insert(index, new_step)
+        new_step.save()
+
+        for idx, step in enumerate(steps, start=1):
+            if step.order != idx:
+                step.order = idx
+                step.save(update_fields=['order'])
+
+    return Response(WorkflowStepSerializer(new_step).data, status=201)
 
 
 @api_view(['DELETE', 'PATCH'])
@@ -318,14 +343,40 @@ def admin_workflow_step_detail(request, pk):
         return Response({'detail': 'Not found'}, status=404)
 
     if request.method == 'DELETE':
-        step.delete()
+        with transaction.atomic():
+            step.delete()
+            steps = list(WorkflowStep.objects.order_by('order', 'id'))
+            for idx, s in enumerate(steps, start=1):
+                if s.order != idx:
+                    s.order = idx
+                    s.save(update_fields=['order'])
         return Response(status=204)
 
     if request.method == 'PATCH':
-        step.is_active = request.data.get('is_active', step.is_active)
-        step.order = request.data.get('order', step.order)
-        step.name = request.data.get('name', step.name)
-        step.save()
+        with transaction.atomic():
+            if 'name' in request.data:
+                step.name = (request.data.get('name') or '').strip() or step.name
+            if 'role_required' in request.data:
+                step.role_required = normalize_role(request.data.get('role_required')) or step.role_required
+            if 'is_active' in request.data:
+                step.is_active = bool(request.data.get('is_active'))
+            step.save()
+
+            if 'order' in request.data:
+                try:
+                    new_order = int(request.data.get('order'))
+                except (TypeError, ValueError):
+                    new_order = step.order
+
+                other_steps = list(WorkflowStep.objects.exclude(id=step.id).order_by('order', 'id'))
+                new_order = max(1, min(new_order, len(other_steps) + 1))
+                other_steps.insert(new_order - 1, step)
+
+                for idx, s in enumerate(other_steps, start=1):
+                    if s.order != idx:
+                        s.order = idx
+                        s.save(update_fields=['order'])
+
         return Response(WorkflowStepSerializer(step).data)
 
 
@@ -364,16 +415,18 @@ def public_track(request):
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def staff_checklist(request):
+    role = normalize_role(request.user.role)
+
     if request.method == 'GET':
-        items = ChecklistItem.objects.filter(role=request.user.role, is_active=True).order_by('order')
+        items = ChecklistItem.objects.filter(role=role, is_active=True).order_by('order', 'id')
         return Response(ChecklistItemSerializer(items, many=True).data)
 
     if request.method == 'POST':
-        if request.user.role == 'student':
+        if role == 'student':
             return Response({'detail': 'Students cannot manage checklists.'}, status=403)
 
         item = ChecklistItem.objects.create(
-            role=request.user.role,
+            role=role,
             label=request.data.get('label'),
             description=request.data.get('description', ''),
             order=request.data.get('order', 1)
@@ -384,10 +437,11 @@ def staff_checklist(request):
 @api_view(['DELETE'])
 @permission_classes([IsAuthenticated])
 def staff_checklist_detail(request, pk):
-    if request.user.role == 'student':
+    role = normalize_role(request.user.role)
+    if role == 'student':
         return Response({'detail': 'Students cannot manage checklists.'}, status=403)
 
-    item = ChecklistItem.objects.filter(id=pk, role=request.user.role).first()
+    item = ChecklistItem.objects.filter(id=pk, role=role).first()
     if not item:
         return Response({'detail': 'Not found'}, status=404)
     item.delete()
@@ -408,7 +462,7 @@ def public_checklist(request):
 @api_view(['GET', 'POST'])
 @permission_classes([IsAuthenticated])
 def student_exit_pass(request):
-    if request.user.role != 'student':
+    if normalize_role(request.user.role) != 'student':
         return Response({'detail': 'Only students can request exit passes.'}, status=403)
 
     exit_pass, created = PropertyExitPass.objects.get_or_create(student=request.user)
@@ -434,7 +488,7 @@ def student_exit_pass(request):
 @permission_classes([IsAuthenticated])
 def student_exit_pass_detail(request, pk):
     # ✅ NEW: Handles resubmission from the frontend
-    if request.user.role != 'student':
+    if normalize_role(request.user.role) != 'student':
         return Response({'detail': 'Only students can request exit passes.'}, status=403)
 
     exit_pass = PropertyExitPass.objects.filter(id=pk, student=request.user).first()
@@ -457,7 +511,8 @@ def student_exit_pass_detail(request, pk):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def dorm_exit_passes(request):
-    if request.user.role not in ['dormitory', 'admin']:
+    role = normalize_role(request.user.role)
+    if role not in ['dormitory', 'admin']:
         return Response({'detail': 'Only Dormitory staff can view exit passes.'}, status=403)
 
     passes = PropertyExitPass.objects.filter(status='pending').order_by('-created_at')
@@ -467,7 +522,8 @@ def dorm_exit_passes(request):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def dorm_validate_exit_pass(request, pk):
-    if request.user.role not in ['dormitory', 'admin']:
+    role = normalize_role(request.user.role)
+    if role not in ['dormitory', 'admin']:
         return Response({'detail': 'Only Dormitory staff can validate exit passes.'}, status=403)
 
     exit_pass = PropertyExitPass.objects.filter(id=pk).first()
