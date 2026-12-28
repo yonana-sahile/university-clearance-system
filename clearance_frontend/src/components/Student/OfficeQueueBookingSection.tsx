@@ -1,16 +1,16 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
   Card, Table, Tag, Button, Typography, Space, Modal, Form, Input,
-  Select, Alert, Row, Col, Timeline, message,
+  Select, Alert, Row, Col, message, Empty,
 } from 'antd';
 import {
-  PlusOutlined, CheckCircleFilled, ClockCircleOutlined, CloseCircleFilled, AuditOutlined,
+  PlusOutlined, ClockCircleOutlined, CheckCircleOutlined,
+  CloseCircleOutlined, EnvironmentOutlined, QrcodeOutlined,
 } from '@ant-design/icons';
 import type { User, ClearanceForm } from '../../types';
 import { apiFetch } from '../../utils/api';
 
-const { Title, Text, Paragraph } = Typography;
-const { TextArea } = Input;
+const { Title, Text } = Typography;
 
 const normalizeRole = (value: string) =>
   String(value || '')
@@ -20,192 +20,205 @@ const normalizeRole = (value: string) =>
     .replace(/_+/g, '_')
     .replace(/^_+|_+$/g, '');
 
-interface DisputeAppealProps {
+interface OfficeQueueProps {
   user: User | null;
   form: ClearanceForm | null;
   workflow?: any[];
-  onFormUpdated: () => void;
 }
 
-interface DisputeRecord {
+interface AppointmentRecord {
   id: number;
   ref: string;
-  department: string;
-  category: string;
-  reason: string;
-  evidence: string;
+  office_name: string;
+  location: string;
+  date: string;
+  time_slot: string;
+  purpose: string;
+  token_number: string;
   status: string;
   created_at: string;
-  resolution_note?: string;
-  reviewed_by?: string;
 }
 
 const FALLBACK_OFFICES = [
-  { label: 'Software Engineering Dept Head', value: 'Software Engineering Dept' },
-  { label: 'Main Library Circulation', value: 'Main Library' },
-  { label: 'Student Cafeteria', value: 'Student Cafeteria' },
-  { label: 'Dormitory Service & Proctor', value: 'Dormitory Service' },
-  { label: 'Sport Master & Gymnasium', value: 'Sport Master' },
-  { label: 'Campus Police & Security', value: 'Campus Police' },
-  { label: 'Cost Sharing Agency', value: 'Cost Sharing Bureau' },
-  { label: 'University Registrar', value: 'Registrar Office' },
+  { label: '📚 Main Library', value: 'Main Library', location: 'Central Library Complex' },
+  { label: '🎓 Department Head', value: 'Department Head', location: 'Engineering Block 03' },
+  { label: '🏠 Dormitory Proctor', value: 'Dormitory Proctor', location: 'Residence Blocks' },
+  { label: '🍱 Cafeteria Office', value: 'Cafeteria Office', location: 'Student Dining Hall A' },
+  { label: '🛡️ Campus Police', value: 'Campus Police', location: 'Main Gate Security Office' },
+  { label: '🤝 Cost Sharing Office', value: 'Cost Sharing Office', location: 'Administration Building, Floor 2' },
+  { label: '🎓 Registrar Office', value: 'Registrar Office', location: 'Main Senate Building, Floor 1' },
 ];
 
-const CATEGORY_OPTIONS = [
-  { value: 'Unreturned Book Dispute', label: 'Book / Material Already Returned' },
-  { value: 'Cafeteria Meal Charge Dispute', label: 'Cafeteria Punch / Utensil Discrepancy' },
-  { value: 'Dormitory Key / Inventory Error', label: 'Dorm Key / Room Inventory Assessment' },
-  { value: 'Disciplinary Record Recheck', label: 'Campus Conduct / Security Clearance' },
-  { value: 'Fee Waiver Request', label: 'Financial Hardship / Scholarship Waiver' },
-  { value: 'Other Administrative Issue', label: 'Other Administrative Error' },
+const TIME_SLOTS = [
+  { label: '08:30 AM - 09:30 AM', value: '08:30 - 09:30' },
+  { label: '09:30 AM - 10:30 AM', value: '09:30 - 10:30' },
+  { label: '10:30 AM - 11:30 AM', value: '10:30 - 11:30' },
+  { label: '02:00 PM - 03:00 PM', value: '14:00 - 15:00' },
+  { label: '03:00 PM - 04:00 PM', value: '15:00 - 16:00' },
+  { label: '04:00 PM - 05:00 PM', value: '16:00 - 17:00' },
 ];
 
-export const DisputeAppealSection: React.FC<DisputeAppealProps> = ({
+export const OfficeQueueBookingSection: React.FC<OfficeQueueProps> = ({
   user,
   form,
   workflow,
-  onFormUpdated,
 }) => {
-  const [appeals, setAppeals] = useState<DisputeRecord[]>([]);
+  const [appointments, setAppointments] = useState<AppointmentRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [selectedAppeal, setSelectedAppeal] = useState<DisputeRecord | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [localWorkflow, setLocalWorkflow] = useState<any[]>([]);
   const [formInstance] = Form.useForm();
 
-  // ✅ Build dynamic office options from active workflow steps
-  const officeOptions = useMemo(() => {
-    const dynamic = Array.from(
-      new Map(
-        (workflow || [])
-          .filter((step) => step && step.is_active !== false)
-          .map((step) => {
-            const roleKey = normalizeRole(step.role_required);
-            if (!roleKey || roleKey === 'student' || roleKey === 'admin') return null;
-            const label = step.name || roleKey.replace(/_/g, ' ').toUpperCase();
-            return [label, { label, value: label }];
-          })
-          .filter(Boolean) as [string, { label: string; value: string }][]
-      ).values()
-    );
-
-    return dynamic.length > 0 ? dynamic : FALLBACK_OFFICES;
-  }, [workflow]);
-
+  // ✅ Self-fetch workflow if parent didn't pass it
   useEffect(() => {
-    loadDisputes();
+    loadAppointments();
+    if (!workflow || workflow.length === 0) {
+      apiFetch('student/dashboard')
+        .then((res) => setLocalWorkflow(res?.workflow || []))
+        .catch(() => {});
+    }
   }, []);
 
-  // Ensure default department stays valid when modal opens or workflow updates
-  useEffect(() => {
-    if (isModalOpen && officeOptions.length > 0) {
-      const current = formInstance.getFieldValue('department');
-      if (!current || !officeOptions.some((o) => o.value === current)) {
-        formInstance.setFieldsValue({ department: officeOptions[0].value });
-      }
-    }
-  }, [isModalOpen, officeOptions, formInstance]);
+  const effectiveWorkflow = workflow && workflow.length > 0 ? workflow : localWorkflow;
 
-  const loadDisputes = async () => {
+  // ✅ Build dynamic offices from active Workflow Steps
+  const officeOptions = useMemo(() => {
+    const dynamic = (effectiveWorkflow || [])
+      .filter((step) => step && step.is_active !== false)
+      .map((step) => {
+        const roleKey = normalizeRole(step.role_required);
+        if (!roleKey || roleKey === 'student' || roleKey === 'admin') return null;
+        return {
+          label: step.name || roleKey.replace(/_/g, ' ').toUpperCase(),
+          value: step.name || roleKey.replace(/_/g, ' ').toUpperCase(),
+          location: step.building || 'MAU Main Campus',
+        };
+      })
+      .filter(Boolean) as { label: string; value: string; location: string }[];
+
+    return dynamic.length > 0 ? dynamic : FALLBACK_OFFICES;
+  }, [effectiveWorkflow]);
+
+  const loadAppointments = async () => {
     setLoading(true);
     try {
-      const data = await apiFetch('disputes');
-      setAppeals(Array.isArray(data) ? data : []);
+      const data = await apiFetch('appointments');
+      setAppointments(Array.isArray(data) ? data : []);
     } catch (err: any) {
-      message.error(err.message || 'Failed to load disputes');
+      console.error(err);
     } finally {
       setLoading(false);
     }
   };
 
-  const openCreateModal = () => {
+  const openModal = () => {
+    const first = officeOptions[0];
     formInstance.resetFields();
     formInstance.setFieldsValue({
-      department: officeOptions[0]?.value,
-      category: 'Unreturned Book Dispute',
+      office_name: first?.value,
+      location: first?.location || '',
+      time_slot: TIME_SLOTS[0].value,
+      date: new Date().toISOString().split('T')[0],
+      purpose: 'Clearance document verification',
     });
     setIsModalOpen(true);
   };
 
-  const handleCreateAppeal = async (values: any) => {
+  const handleOfficeChange = (val: string) => {
+    const found = officeOptions.find((o) => o.value === val);
+    if (found) {
+      formInstance.setFieldsValue({ location: found.location });
+    }
+  };
+
+  const handleBookAppointment = async (values: any) => {
     setSubmitting(true);
     try {
-      await apiFetch('disputes', {
+      const res = await apiFetch('appointments', {
         method: 'POST',
         body: JSON.stringify(values),
       });
+      message.success(
+        `Queue booked! Your Token: ${res?.appointment?.token_number || 'Generated'}`
+      );
       setIsModalOpen(false);
       formInstance.resetFields();
-      message.success('Clearance dispute appeal logged! Tracking ID assigned.');
-      loadDisputes();
-      if (onFormUpdated) onFormUpdated();
+      loadAppointments();
     } catch (err: any) {
-      message.error(err.message || 'Failed to submit appeal');
+      message.error(err.message || 'Failed to book office queue');
     } finally {
       setSubmitting(false);
     }
   };
 
-  const statusLabel = (s: string) => {
-    if (s === 'granted') return 'Resolution Granted';
-    if (s === 'rejected') return 'Rejected';
-    if (s === 'hearing') return 'Hearing Scheduled';
-    return 'Under Review';
+  const getStatusTag = (status: string) => {
+    switch (status) {
+      case 'checked_in':
+        return <Tag color="processing" icon={<ClockCircleOutlined />}>Checked In</Tag>;
+      case 'completed':
+        return <Tag color="success" icon={<CheckCircleOutlined />}>Completed</Tag>;
+      case 'cancelled':
+        return <Tag color="error" icon={<CloseCircleOutlined />}>Cancelled</Tag>;
+      default:
+        return <Tag color="blue" icon={<ClockCircleOutlined />}>Confirmed</Tag>;
+    }
   };
 
   const columns = [
     {
-      title: 'Appeal Ref',
+      title: 'Queue Token',
+      dataIndex: 'token_number',
+      key: 'token_number',
+      render: (t: string) => (
+        <Tag color="gold" style={{ fontWeight: 800, fontSize: 13, padding: '4px 10px', borderRadius: 8 }}>
+          <QrcodeOutlined style={{ marginRight: 4 }} />
+          {t}
+        </Tag>
+      ),
+    },
+    {
+      title: 'Appeal / Booking Ref',
       dataIndex: 'ref',
       key: 'ref',
-      render: (t: string) => <span style={{ fontWeight: 700, color: '#f59e0b' }}>{t}</span>,
+      render: (r: string) => <Text code>{r}</Text>,
     },
     {
-      title: 'Target Department',
-      dataIndex: 'department',
-      key: 'department',
-      render: (d: string) => <Tag color="blue">{d}</Tag>,
+      title: 'Target Office',
+      dataIndex: 'office_name',
+      key: 'office_name',
+      render: (o: string, record: AppointmentRecord) => (
+        <div>
+          <Text strong>{o}</Text>
+          {record.location && (
+            <div style={{ fontSize: 11, color: '#64748b' }}>
+              <EnvironmentOutlined /> {record.location}
+            </div>
+          )}
+        </div>
+      ),
     },
-    { title: 'Category', dataIndex: 'category', key: 'category' },
     {
-      title: 'Date Logged',
-      dataIndex: 'created_at',
-      key: 'created_at',
-      render: (d: string) => (d ? new Date(d).toLocaleDateString() : '---'),
+      title: 'Scheduled Date & Time',
+      key: 'schedule',
+      render: (_: any, record: AppointmentRecord) => (
+        <div>
+          <Text strong style={{ fontSize: 13 }}>{record.date}</Text>
+          <div style={{ fontSize: 11, color: '#64748b' }}>{record.time_slot}</div>
+        </div>
+      ),
     },
     {
-      title: 'Review Status',
+      title: 'Purpose',
+      dataIndex: 'purpose',
+      key: 'purpose',
+      render: (p: string) => <Text style={{ fontSize: 12 }}>{p}</Text>,
+    },
+    {
+      title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      render: (status: string) => {
-        let color = 'gold';
-        let icon = <ClockCircleOutlined />;
-        if (status === 'granted') {
-          color = 'green';
-          icon = <CheckCircleFilled />;
-        } else if (status === 'rejected') {
-          color = 'red';
-          icon = <CloseCircleFilled />;
-        }
-        return (
-          <Tag color={color} icon={icon} style={{ borderRadius: 12, fontWeight: 600 }}>
-            {statusLabel(status)}
-          </Tag>
-        );
-      },
-    },
-    {
-      title: 'Action / Review',
-      key: 'action',
-      render: (_: any, record: DisputeRecord) => (
-        <Button
-          size="small"
-          onClick={() => setSelectedAppeal(record)}
-          style={{ borderRadius: 6 }}
-        >
-          Details
-        </Button>
-      ),
+      render: (st: string) => getStatusTag(st),
     },
   ];
 
@@ -228,22 +241,22 @@ export const DisputeAppealSection: React.FC<DisputeAppealProps> = ({
                   width: 44,
                   height: 44,
                   borderRadius: 12,
-                  background: 'rgba(245, 158, 11, 0.12)',
+                  background: 'rgba(16, 185, 129, 0.12)',
                   display: 'flex',
                   alignItems: 'center',
                   justifyContent: 'center',
-                  color: '#d97706',
+                  color: '#10b981',
                   fontSize: 22,
                 }}
               >
-                <AuditOutlined />
+                <ClockCircleOutlined />
               </div>
               <div>
                 <Title level={4} style={{ margin: 0, fontWeight: 800 }}>
-                  Clearance Dispute & Grievance Appeals
+                  Office Queue & Appointment Booking
                 </Title>
                 <Text type="secondary" style={{ fontSize: 13 }}>
-                  File an official appeal if you encounter mistaken dues, missing return slips, or inventory discrepancies.
+                  Skip long lines! Book a digital queue token before visiting any clearance office.
                 </Text>
               </div>
             </div>
@@ -252,15 +265,15 @@ export const DisputeAppealSection: React.FC<DisputeAppealProps> = ({
             <Button
               type="primary"
               icon={<PlusOutlined />}
-              onClick={openCreateModal}
+              onClick={openModal}
               style={{
                 borderRadius: 10,
-                background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
+                background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
                 border: 'none',
                 fontWeight: 700,
               }}
             >
-              File New Dispute Appeal
+              Book Office Queue
             </Button>
           </Col>
         </Row>
@@ -268,94 +281,116 @@ export const DisputeAppealSection: React.FC<DisputeAppealProps> = ({
         <Alert
           type="info"
           showIcon
-          title="University Grievance Policy (Senate Legislation Art. 88)"
-          description="Students have 7 academic days to dispute clearance holds or property assessments before the University Clearance Committee. Official hearings are conducted within 48 hours."
+          title="Digital Token Policy"
+          description="Arrive at the office 5 minutes before your scheduled time slot and show your Queue Token to the clearance officer."
           style={{ marginBottom: 20, borderRadius: 12 }}
         />
 
         <Table
           columns={columns}
-          dataSource={appeals}
+          dataSource={appointments}
           rowKey="id"
           loading={loading}
-          pagination={false}
-          locale={{ emptyText: 'No disputes filed yet. Click "File New Dispute Appeal" to start.' }}
-          style={{ borderRadius: 12, overflow: 'hidden' }}
+          pagination={{ pageSize: 6 }}
+          locale={{
+            emptyText: (
+              <Empty
+                image={Empty.PRESENTED_IMAGE_SIMPLE}
+                description="No office queues booked yet. Click 'Book Office Queue' to get a token."
+              />
+            ),
+          }}
         />
       </Card>
 
-      {/* CREATE MODAL */}
+      {/* BOOKING MODAL */}
       <Modal
         title={
           <Space>
-            <AuditOutlined style={{ color: '#f59e0b' }} />
-            <span>Submit Formal Clearance Grievance / Appeal</span>
+            <ClockCircleOutlined style={{ color: '#10b981' }} />
+            <span>Book Clearance Office Queue</span>
           </Space>
         }
         open={isModalOpen}
         onCancel={() => setIsModalOpen(false)}
         footer={null}
-        width={650}
+        width={600}
         destroyOnClose
       >
         <Form
           form={formInstance}
           layout="vertical"
-          onFinish={handleCreateAppeal}
+          onFinish={handleBookAppointment}
           style={{ marginTop: 16 }}
         >
+          <Form.Item
+            name="office_name"
+            label="Select Target Office"
+            rules={[{ required: true, message: 'Please select office' }]}
+          >
+            <Select
+              size="large"
+              style={{ borderRadius: 8 }}
+              options={officeOptions}
+              onChange={handleOfficeChange}
+              placeholder="Choose office"
+            />
+          </Form.Item>
+
+          <Form.Item
+            name="location"
+            label="Office Location / Building"
+            rules={[{ required: true, message: 'Location required' }]}
+          >
+            <Input
+              size="large"
+              placeholder="e.g. Central Library Complex"
+              style={{ borderRadius: 8 }}
+            />
+          </Form.Item>
+
           <Row gutter={16}>
             <Col span={12}>
               <Form.Item
-                name="department"
-                label="Target Department / Office"
-                rules={[{ required: true, message: 'Please select target office' }]}
+                name="date"
+                label="Appointment Date"
+                rules={[{ required: true, message: 'Select date' }]}
               >
-                <Select
+                <Input
+                  type="date"
                   size="large"
                   style={{ borderRadius: 8 }}
-                  placeholder="Select target office"
-                  options={officeOptions}
                 />
               </Form.Item>
             </Col>
             <Col span={12}>
               <Form.Item
-                name="category"
-                label="Dispute Category"
-                rules={[{ required: true, message: 'Please select category' }]}
+                name="time_slot"
+                label="Time Slot"
+                rules={[{ required: true, message: 'Select time slot' }]}
               >
                 <Select
                   size="large"
                   style={{ borderRadius: 8 }}
-                  placeholder="Select dispute category"
-                  options={CATEGORY_OPTIONS}
+                  options={TIME_SLOTS}
                 />
               </Form.Item>
             </Col>
           </Row>
 
           <Form.Item
-            name="reason"
-            label="Detailed Statement of Facts"
-            rules={[{ required: true, message: 'Please provide your statement' }]}
+            name="purpose"
+            label="Purpose of Visit"
+            rules={[{ required: true, message: 'Please state purpose' }]}
           >
-            <TextArea
-              rows={4}
-              placeholder="State clearly why this hold is erroneous..."
+            <Input.TextArea
+              rows={2}
+              placeholder="e.g. Submit lost book receipt / Thesis sign-off"
               style={{ borderRadius: 8 }}
             />
           </Form.Item>
 
-          <Form.Item name="evidence" label="Evidence / Receipt / Witness Reference">
-            <Input
-              placeholder="e.g. Return Slip #4421..."
-              size="large"
-              style={{ borderRadius: 8 }}
-            />
-          </Form.Item>
-
-          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 24 }}>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
             <Button onClick={() => setIsModalOpen(false)} style={{ borderRadius: 8 }}>
               Cancel
             </Button>
@@ -365,105 +400,18 @@ export const DisputeAppealSection: React.FC<DisputeAppealProps> = ({
               loading={submitting}
               style={{
                 borderRadius: 8,
-                background: 'linear-gradient(135deg, #f59e0b 0%, #d97706 100%)',
+                background: 'linear-gradient(135deg, #10b981 0%, #059669 100%)',
                 border: 'none',
                 fontWeight: 700,
               }}
             >
-              Submit Official Appeal
+              Generate Queue Token
             </Button>
           </div>
         </Form>
-      </Modal>
-
-      {/* DETAILS MODAL */}
-      <Modal
-        title="Dispute Investigation Dossier"
-        open={!!selectedAppeal}
-        onCancel={() => setSelectedAppeal(null)}
-        footer={[
-          <Button
-            key="close"
-            type="primary"
-            onClick={() => setSelectedAppeal(null)}
-            style={{ borderRadius: 8 }}
-          >
-            Close
-          </Button>,
-        ]}
-        width={600}
-      >
-        {selectedAppeal && (
-          <div style={{ padding: '8px 0' }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
-              <div>
-                <Text strong style={{ fontSize: 16, color: '#0f172a' }}>
-                  {selectedAppeal.ref}
-                </Text>
-                <div style={{ fontSize: 13, color: '#64748b' }}>
-                  Target: {selectedAppeal.department}
-                </div>
-              </div>
-              <Tag
-                color={selectedAppeal.status === 'granted' ? 'green' : 'gold'}
-                style={{ borderRadius: 10 }}
-              >
-                {statusLabel(selectedAppeal.status)}
-              </Tag>
-            </div>
-
-            <Card size="small" style={{ background: '#f8fafc', borderRadius: 10, marginBottom: 16 }}>
-              <Text strong style={{ display: 'block', fontSize: 12, color: '#64748b' }}>
-                STUDENT STATEMENT
-              </Text>
-              <Paragraph style={{ margin: '6px 0 0', fontSize: 13 }}>
-                {selectedAppeal.reason}
-              </Paragraph>
-              <div style={{ marginTop: 8, fontSize: 12, color: '#334155' }}>
-                <strong>Evidence:</strong> {selectedAppeal.evidence || '—'}
-              </div>
-            </Card>
-
-            <Timeline
-              items={[
-                {
-                  color: 'green',
-                  children: `Appeal filed by ${user?.full_name || 'Student'} on ${
-                    selectedAppeal.created_at
-                      ? new Date(selectedAppeal.created_at).toLocaleDateString()
-                      : '---'
-                  }`,
-                },
-                {
-                  color: 'blue',
-                  children: 'Assigned to Dean of Students Standing Grievance Committee',
-                },
-                {
-                  color:
-                    selectedAppeal.status === 'granted'
-                      ? 'green'
-                      : selectedAppeal.status === 'rejected'
-                      ? 'red'
-                      : 'gray',
-                  children: (
-                    <div>
-                      <strong>Committee Finding:</strong>{' '}
-                      {selectedAppeal.resolution_note || 'Pending review'}
-                      {selectedAppeal.reviewed_by && (
-                        <div style={{ fontSize: 12, color: '#64748b', marginTop: 2 }}>
-                          Signed: {selectedAppeal.reviewed_by}
-                        </div>
-                      )}
-                    </div>
-                  ),
-                },
-              ]}
-            />
-          </div>
-        )}
       </Modal>
     </div>
   );
 };
 
-export default DisputeAppealSection;
+export default OfficeQueueBookingSection;
