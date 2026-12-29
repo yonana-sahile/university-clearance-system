@@ -1,5 +1,5 @@
 from django.urls import path
-from . import views
+from . import views, ai_views
 
 urlpatterns = [
     path('public/track', views.public_track),
@@ -34,4 +34,7 @@ urlpatterns = [
     # ✅ Staff disputes queue (dynamic for any workflow role)
     path('staff/disputes', views.staff_disputes),
     path('staff/disputes/<int:pk>/action', views.staff_dispute_action),
+
+    # ✅ AI Clearance Assistant
+    path('ai/chat', ai_views.ai_assistant_chat),
 ]
