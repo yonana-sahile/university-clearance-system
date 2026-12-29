@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Card,
@@ -12,6 +12,7 @@ import {
   Statistic,
   Collapse,
   Alert,
+  Spin,
 } from 'antd';
 import {
   ArrowRightOutlined,
@@ -25,11 +26,33 @@ import StarryFlag from '../Common/StarryFlag';
 
 const { Title, Text, Paragraph } = Typography;
 
-// ✅ HELPER: Automatically calculates the current Ethiopian Calendar Year
+const normalizeRole = (value: string) =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+
+const ROLE_ICONS: Record<string, string> = {
+  departmenthead: '🎓',
+  librarian: '📚',
+  cafeteria: '🍱',
+  dormitory: '🏠',
+  psychology: '🧠',
+  sportmaster: '⚽',
+  sport_officer: '⚽',
+  campuspolice: '🛡️',
+  cooperationsharing: '📄',
+  dopcordinator: '📜',
+  studentaffairs: '🤝',
+  registrar: '🏛️',
+};
+
 const getEthiopianYear = () => {
   const now = new Date();
   const gYear = now.getFullYear();
-  const gMonth = now.getMonth(); // 0-11 (8 is September)
+  const gMonth = now.getMonth();
   const gDay = now.getDate();
 
   const isNextYearLeap =
@@ -43,20 +66,6 @@ const getEthiopianYear = () => {
   return gYear - 7;
 };
 
-const DEPARTMENTS_INFO = [
-  { key: 'dept', title: '1. Department Head', icon: '🎓', desc: 'Grade reports, senior research thesis clearance, lab tools check.' },
-  { key: 'library', title: '2. Main Library', icon: '📚', desc: 'Return of borrowed books, clearing e-library accounts & fines.' },
-  { key: 'cafe', title: '3. Student Cafeteria', icon: '🍱', desc: 'Return of dining coupons & meal pass badges.' },
-  { key: 'dorm', title: '4. Dormitory Proctor', icon: '🏠', desc: 'Room condition inspection, room key & mattress return.' },
-  { key: 'psychology', title: '5. Student Counseling', icon: '🧠', desc: 'Exit wellness questionnaire & psychological clearance.' },
-  { key: 'sports', title: '6. Sports & Athletics', icon: '⚽', desc: 'Return of sports uniforms, gym gear & locker keys.' },
-  { key: 'police', title: '7. Campus Police', icon: '🛡️', desc: 'Conduct clearance, vehicle/parking permits validation.' },
-  { key: 'costshare', title: '8. Cost-Sharing Office', icon: '📄', desc: 'Signed Ministry of Education cost-sharing service agreement.' },
-  { key: 'dop', title: '9. DOP Coordinator', icon: '📜', desc: 'Academic credit audit & degree program requirement check.' },
-  { key: 'affairs', title: '10. Student Affairs', icon: '🤝', desc: 'Student union & campus organization conduct review.' },
-  { key: 'registrar', title: '11. University Registrar', icon: '🏛️', desc: 'Final Cryptographic Digital Seal & Degree Parchment release.' },
-];
-
 export default function WelcomePage() {
   const navigate = useNavigate();
   const user = getSession();
@@ -64,6 +73,27 @@ export default function WelcomePage() {
   const [trackInput, setTrackInput] = useState('');
   const [trackResult, setTrackResult] = useState<any | null | 'not_found'>(null);
   const [tracking, setTracking] = useState(false);
+
+  // ✅ Dynamic departments from public/offices
+  const [offices, setOffices] = useState<any[]>([]);
+  const [officesLoading, setOfficesLoading] = useState(true);
+
+  useEffect(() => {
+    apiFetch('public/offices')
+      .then((res) => {
+        const list = Array.isArray(res) ? res : res?.workflow || [];
+        const active = list.filter(
+          (s: any) =>
+            s &&
+            s.is_active !== false &&
+            normalizeRole(s.role_required) !== 'student' &&
+            normalizeRole(s.role_required) !== 'admin'
+        );
+        setOffices(active);
+      })
+      .catch(() => setOffices([]))
+      .finally(() => setOfficesLoading(false));
+  }, []);
 
   const handleTrack = async () => {
     if (!trackInput.trim()) return;
@@ -108,9 +138,9 @@ export default function WelcomePage() {
         style={{
           width: '100%',
           maxWidth: 1000,
-          background: 'var(--surface-card)', // ✅ CHANGED
+          background: 'var(--surface-card)',
           backdropFilter: 'blur(8px)',
-          border: '1px solid var(--surface-border)', // ✅ CHANGED
+          border: '1px solid var(--surface-border)',
           borderRadius: 40,
           padding: '10px 24px',
           marginBottom: 28,
@@ -122,7 +152,7 @@ export default function WelcomePage() {
           style={{
             fontSize: 13,
             fontWeight: 700,
-            color: 'var(--text-main)', // ✅ CHANGED
+            color: 'var(--text-main)',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'center',
@@ -142,15 +172,15 @@ export default function WelcomePage() {
           width: '100%',
           maxWidth: 1000,
           borderRadius: 28,
-          background: 'var(--surface-card)', // ✅ CHANGED
-          borderColor: 'var(--surface-border)', // ✅ CHANGED
+          background: 'var(--surface-card)',
+          borderColor: 'var(--surface-border)',
           boxShadow:
             '0 20px 45px -10px rgba(15, 23, 42, 0.08), 0 0 1px 1px rgba(15, 23, 42, 0.03)',
           textAlign: 'center',
         }}
         styles={{ body: { padding: '48px 36px' } }}
       >
-        {/* DUAL CREST: UNIVERSITY SEAL & OFFICIAL ETHIOPIAN FLAG */}
+        {/* DUAL CREST */}
         <div
           style={{
             display: 'flex',
@@ -184,7 +214,7 @@ export default function WelcomePage() {
                 marginTop: 6,
                 fontSize: 11,
                 fontWeight: 700,
-                color: 'var(--text-secondary)', // ✅ CHANGED
+                color: 'var(--text-secondary)',
               }}
             >
               University Seal
@@ -217,7 +247,7 @@ export default function WelcomePage() {
         <Title
           level={1}
           style={{
-            color: 'var(--text-main)', // ✅ CHANGED
+            color: 'var(--text-main)',
             fontWeight: 900,
             marginBottom: 8,
             fontSize: 36,
@@ -232,7 +262,7 @@ export default function WelcomePage() {
 
         <Paragraph
           style={{
-            color: 'var(--text-secondary)', // ✅ CHANGED
+            color: 'var(--text-secondary)',
             fontSize: 15,
             maxWidth: 720,
             margin: '20px auto 32px',
@@ -320,9 +350,9 @@ export default function WelcomePage() {
                   height: 52,
                   borderRadius: 14,
                   padding: '0 28px',
-                  borderColor: 'var(--surface-border)', // ✅ CHANGED
-                  color: 'var(--text-main)', // ✅ CHANGED
-                  background: 'var(--canvas-bg)', // ✅ CHANGED
+                  borderColor: 'var(--surface-border)',
+                  color: 'var(--text-main)',
+                  background: 'var(--canvas-bg)',
                   fontWeight: 600,
                 }}
               >
@@ -335,10 +365,10 @@ export default function WelcomePage() {
         {/* LIVE UNIVERSITY STATISTICS METRICS */}
         <div
           style={{
-            background: 'var(--canvas-bg)', // ✅ CHANGED
+            background: 'var(--canvas-bg)',
             borderRadius: 20,
             padding: '24px 16px',
-            border: '1px solid var(--surface-border)', // ✅ CHANGED
+            border: '1px solid var(--surface-border)',
             marginBottom: 36,
           }}
         >
@@ -361,7 +391,7 @@ export default function WelcomePage() {
                     CAMPUS OFFICES
                   </span>
                 }
-                value="11"
+                value={officesLoading ? '—' : offices.length}
                 suffix="Integrated"
                 styles={{ content: { color: '#10b981', fontWeight: 900, fontSize: 24 } }}
               />
@@ -394,9 +424,9 @@ export default function WelcomePage() {
         {/* FEATURE CARD 1: PUBLIC INSTANT STATUS TRACKER */}
         <Card
           style={{
-            background: 'var(--surface-card)', // ✅ CHANGED
+            background: 'var(--surface-card)',
             borderRadius: 20,
-            border: '1px solid var(--surface-border)', // ✅ CHANGED
+            border: '1px solid var(--surface-border)',
             boxShadow: '0 4px 20px rgba(15, 23, 42, 0.04)',
             marginBottom: 36,
             textAlign: 'left',
@@ -432,9 +462,9 @@ export default function WelcomePage() {
               onPressEnter={handleTrack}
               style={{
                 borderRadius: '12px 0 0 12px',
-                background: 'var(--canvas-bg)', // ✅ CHANGED
-                color: 'var(--text-main)', // ✅ CHANGED
-                borderColor: 'var(--surface-border)', // ✅ CHANGED
+                background: 'var(--canvas-bg)',
+                color: 'var(--text-main)',
+                borderColor: 'var(--surface-border)',
               }}
             />
             <Button
@@ -455,7 +485,7 @@ export default function WelcomePage() {
           {trackResult && trackResult !== 'not_found' && (
             <div
               style={{
-                background: 'var(--canvas-bg)', // ✅ CHANGED
+                background: 'var(--canvas-bg)',
                 border: '1px solid #86efac',
                 borderRadius: 14,
                 padding: 16,
@@ -501,14 +531,14 @@ export default function WelcomePage() {
               description="No active clearance form matches this ID yet. Please log in to submit your official clearance application form."
               style={{
                 borderRadius: 12,
-                background: 'var(--canvas-bg)', // ✅ CHANGED
+                background: 'var(--canvas-bg)',
                 border: '1px solid #bfdbfe',
               }}
             />
           )}
         </Card>
 
-        {/* FEATURE CARD 2: 11-DEPARTMENT WORKFLOW MAP */}
+        {/* ✅ FEATURE CARD 2: DYNAMIC WORKFLOW DEPARTMENTS (from public/offices) */}
         <div style={{ textAlign: 'left', marginBottom: 36 }}>
           <div
             style={{
@@ -520,49 +550,70 @@ export default function WelcomePage() {
           >
             <ApartmentOutlined style={{ fontSize: 22, color: '#10b981' }} />
             <Title level={4} style={{ margin: 0, color: 'var(--text-main)', fontWeight: 800 }}>
-              The 11 Integrated University Clearance Departments
+              The {officesLoading ? '...' : offices.length} Integrated University Clearance Departments
             </Title>
           </div>
 
-          <Row gutter={[12, 12]}>
-            {DEPARTMENTS_INFO.map((dept) => (
-              <Col xs={24} sm={12} md={8} key={dept.key}>
-                <Card
-                  size="small"
-                  style={{
-                    background: 'var(--surface-card)', // ✅ CHANGED
-                    borderColor: 'var(--surface-border)', // ✅ CHANGED
-                    borderRadius: 14,
-                    height: '100%',
-                    boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
-                  }}
-                  styles={{ body: { padding: 14 } }}
-                >
-                  <div style={{ fontSize: 20, marginBottom: 4 }}>{dept.icon}</div>
-                  <Text
-                    strong
-                    style={{
-                      color: '#3b82f6', // Keep the blue color, or change to var(--text-main) if you want it white in dark mode
-                      fontSize: 13,
-                      display: 'block',
-                    }}
-                  >
-                    {dept.title}
-                  </Text>
-                  <Text style={{ color: 'var(--text-secondary)', fontSize: 11 }}>{dept.desc}</Text>
-                </Card>
-              </Col>
-            ))}
-          </Row>
+          {officesLoading ? (
+            <div style={{ textAlign: 'center', padding: 40 }}>
+              <Spin size="large" />
+            </div>
+          ) : offices.length === 0 ? (
+            <Alert
+              type="warning"
+              showIcon
+              message="No active offices configured yet"
+              description="The administrator has not configured any active workflow offices. Please check back later."
+              style={{ borderRadius: 12 }}
+            />
+          ) : (
+            <Row gutter={[12, 12]}>
+              {offices.map((step, index) => {
+                const roleKey = normalizeRole(step.role_required);
+                const icon = ROLE_ICONS[roleKey] || '🏢';
+                const title = step.name || roleKey.replace(/_/g, ' ').toUpperCase();
+                const desc = step.requirements || 'Complete required department clearance approval.';
+
+                return (
+                  <Col xs={24} sm={12} md={8} key={step.id || roleKey || index}>
+                    <Card
+                      size="small"
+                      style={{
+                        background: 'var(--surface-card)',
+                        borderColor: 'var(--surface-border)',
+                        borderRadius: 14,
+                        height: '100%',
+                        boxShadow: '0 2px 8px rgba(0,0,0,0.03)',
+                      }}
+                      styles={{ body: { padding: 14 } }}
+                    >
+                      <div style={{ fontSize: 20, marginBottom: 4 }}>{icon}</div>
+                      <Text
+                        strong
+                        style={{
+                          color: '#3b82f6',
+                          fontSize: 13,
+                          display: 'block',
+                        }}
+                      >
+                        {index + 1}. {title}
+                      </Text>
+                      <Text style={{ color: 'var(--text-secondary)', fontSize: 11 }}>{desc}</Text>
+                    </Card>
+                  </Col>
+                );
+              })}
+            </Row>
+          )}
         </div>
 
         {/* FAQ SECTION */}
         <div style={{
           textAlign: 'left',
-          background: 'var(--surface-card)', // ✅ CHANGED from the gradient to solid surface
+          background: 'var(--surface-card)',
           padding: '32px',
           borderRadius: '24px',
-          border: '1px solid var(--surface-border)', // ✅ CHANGED
+          border: '1px solid var(--surface-border)',
           boxShadow: '0 10px 30px -10px rgba(37, 99, 235, 0.1)'
         }}>
           <div
@@ -596,8 +647,8 @@ export default function WelcomePage() {
             expandIconPosition="end"
             expandIcon={({ isActive }) => (
               <div style={{
-                background: isActive ? '#1e3a8a' : 'var(--canvas-bg)', // ✅ CHANGED
-                color: isActive ? '#ffffff' : 'var(--text-secondary)', // ✅ CHANGED
+                background: isActive ? '#1e3a8a' : 'var(--canvas-bg)',
+                color: isActive ? '#ffffff' : 'var(--text-secondary)',
                 borderRadius: '50%', width: 28, height: 28,
                 display: 'flex', alignItems: 'center', justifyContent: 'center',
                 transition: 'all 0.3s ease'
@@ -616,9 +667,9 @@ export default function WelcomePage() {
                 ),
                 style: {
                   marginBottom: 16,
-                  background: 'var(--canvas-bg)', // ✅ CHANGED
+                  background: 'var(--canvas-bg)',
                   borderRadius: 16,
-                  border: '1px solid var(--surface-border)', // ✅ CHANGED
+                  border: '1px solid var(--surface-border)',
                   padding: '16px 24px',
                   boxShadow: '0 4px 12px rgba(15, 23, 42, 0.03)',
                   transition: 'all 0.3s ease'
@@ -634,9 +685,9 @@ export default function WelcomePage() {
                 ),
                 style: {
                   marginBottom: 16,
-                  background: 'var(--canvas-bg)', // ✅ CHANGED
+                  background: 'var(--canvas-bg)',
                   borderRadius: 16,
-                  border: '1px solid var(--surface-border)', // ✅ CHANGED
+                  border: '1px solid var(--surface-border)',
                   padding: '16px 24px',
                   boxShadow: '0 4px 12px rgba(15, 23, 42, 0.03)',
                   transition: 'all 0.3s ease'
@@ -652,9 +703,9 @@ export default function WelcomePage() {
                 ),
                 style: {
                   marginBottom: 0,
-                  background: 'var(--canvas-bg)', // ✅ CHANGED
+                  background: 'var(--canvas-bg)',
                   borderRadius: 16,
-                  border: '1px solid var(--surface-border)', // ✅ CHANGED
+                  border: '1px solid var(--surface-border)',
                   padding: '16px 24px',
                   boxShadow: '0 4px 12px rgba(15, 23, 42, 0.03)',
                   transition: 'all 0.3s ease'
