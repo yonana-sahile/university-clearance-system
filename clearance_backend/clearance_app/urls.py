@@ -19,14 +19,18 @@ urlpatterns = [
     path('staff/checklist/<int:pk>', views.staff_checklist_detail),
     path('public/checklist', views.public_checklist),
     path('student/exit-pass', views.student_exit_pass),
-    path('student/exit-pass/<int:pk>', views.student_exit_pass_detail),  # ✅ NEW: For Resubmission
+    path('student/exit-pass/<int:pk>', views.student_exit_pass_detail),
     path('dorm/exit-passes', views.dorm_exit_passes),
     path('dorm/exit-passes/<int:pk>/validate', views.dorm_validate_exit_pass),
     path('student/notifications', views.student_notifications),
 
-    # ✅ NEW: Document Locker endpoints
+    # Document Locker
     path('student/documents', views.student_documents),
     path('student/documents/<int:pk>', views.student_document_detail),
     path('staff/documents', views.staff_documents),
     path('staff/documents/<int:pk>/action', views.staff_document_action),
+
+    # ✅ NEW: Staff disputes queue (dynamic for any workflow role)
+    path('staff/disputes', views.staff_disputes),
+    path('staff/disputes/<int:pk>/action', views.staff_dispute_action),
 ]
