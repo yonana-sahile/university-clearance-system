@@ -26,7 +26,7 @@ class ChatMessageSerializer(serializers.ModelSerializer):
 
 
 class ChatRoomSerializer(serializers.ModelSerializer):
-    student_id = serializers.CharField(source='student_number', read_only=True)  # ← expose as student_id
+    student_id = serializers.CharField(source='student_number', read_only=True)
     student = serializers.SerializerMethodField()
     other_participant = serializers.SerializerMethodField()
 
@@ -45,7 +45,26 @@ class ChatRoomSerializer(serializers.ModelSerializer):
         }
 
     def get_other_participant(self, obj):
-        other = obj.staff_user or obj.student
+        req = self.context.get('request')
+        is_student_view = bool(req and obj.student_id == req.user.id)
+
+        if is_student_view:
+            other = obj.staff_user
+            if other:
+                return {
+                    'id': other.id,
+                    'username': other.username,
+                    'full_name': other.full_name(),
+                    'role': other.role,
+                }
+            return {
+                'id': None,
+                'username': '',
+                'full_name': obj.staff_name or 'Office Support',
+                'role': obj.staff_role or '',
+            }
+
+        other = obj.student
         if not other:
             return None
         return {
