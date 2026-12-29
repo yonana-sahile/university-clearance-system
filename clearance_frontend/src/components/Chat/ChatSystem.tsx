@@ -8,15 +8,18 @@ const { Text } = Typography;
 
 interface Props {
   room: ChatRoom;
+  compact?: boolean;
 }
 
-export default function ChatSystem({ room }: Props) {
+export default function ChatSystem({ room, compact = false }: Props) {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [inputText, setInputText] = useState('');
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const user = getSession();
   const isStaff = !!(user && user.role && user.role !== 'student');
+
+  const cardBodyHeight = compact ? 360 : 480;
 
   useEffect(() => {
     loadMessages();
@@ -76,7 +79,6 @@ export default function ChatSystem({ room }: Props) {
     }
   };
 
-  // ✅ Role-aware header
   const headerName = isStaff
     ? (room as any).student_name ||
       (room as any).student?.full_name ||
@@ -99,9 +101,14 @@ export default function ChatSystem({ room }: Props) {
           </div>
         </Space>
       }
-      style={{ borderRadius: 16 }}
+      style={{ borderRadius: 16, flex: 1, display: 'flex', flexDirection: 'column' }}
       styles={{
-        body: { padding: 0, display: 'flex', flexDirection: 'column', height: 480 },
+        body: {
+          padding: 0,
+          display: 'flex',
+          flexDirection: 'column',
+          height: cardBodyHeight,
+        },
       }}
     >
       <div
@@ -181,6 +188,7 @@ export default function ChatSystem({ room }: Props) {
           background: '#ffffff',
           display: 'flex',
           gap: 8,
+          flexShrink: 0,
         }}
       >
         <Input
