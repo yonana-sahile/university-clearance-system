@@ -1,7 +1,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { useParams } from 'react-router-dom';
 import { Card, Table, Tag, Button, Modal, Typography, Input, Space, message } from 'antd';
-import { CheckOutlined, CloseOutlined, SearchOutlined, DollarOutlined } from '@ant-design/icons';
+import {
+  CheckOutlined, CloseOutlined, SearchOutlined, DollarOutlined,
+  CheckCircleOutlined, ClockCircleOutlined, ReloadOutlined
+} from '@ant-design/icons';
 import { apiFetch, getSession } from '../../utils/api';
 import type { PaymentRecord } from '../../types';
 
@@ -34,13 +37,30 @@ export default function StaffPaymentVerification() {
 
   useEffect(() => {
     loadPayments();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const loadPayments = async () => {
     setLoading(true);
     try {
-      const res = await apiFetch('payment/pending/');
-      setPayments(Array.isArray(res) ? res : []);
+      // ✅ Fetch BOTH pending and verified so Chapa auto-verified payments show up
+      const [pendingRes, verifiedRes] = await Promise.all([
+        apiFetch('payment/pending').catch(() => []),
+        apiFetch('payment/verified').catch(() => []),
+      ]);
+
+      const pending = Array.isArray(pendingRes) ? pendingRes : [];
+      const verified = Array.isArray(verifiedRes) ? verifiedRes : [];
+
+      // Tag missing statuses so the table renders correctly
+      const combined = [
+        ...pending.map((p: any) => ({ ...p, status: p.status || 'pending' })),
+        ...verified.map((p: any) => ({ ...p, status: p.status || 'verified' })),
+      ];
+
+      // Dedupe by id (in case backend returns same row twice)
+      const deduped = Array.from(new Map(combined.map((p: any) => [p.id, p])).values());
+      setPayments(deduped as PaymentRecord[]);
     } catch (err) {
       console.error(err);
     } finally {
@@ -50,7 +70,7 @@ export default function StaffPaymentVerification() {
 
   const handleApprove = async (record: PaymentRecord) => {
     try {
-      await apiFetch(`payment/verify/${record.id}/`, {
+      await apiFetch(`payment/verify/${record.id}`, {
         method: 'POST',
         body: JSON.stringify({ action: 'approve' }),
       });
@@ -63,8 +83,12 @@ export default function StaffPaymentVerification() {
   };
 
   const handleReject = async (record: PaymentRecord) => {
+    if (!rejectionReason.trim()) {
+      message.warning('Please provide a rejection reason.');
+      return;
+    }
     try {
-      await apiFetch(`payment/verify/${record.id}/`, {
+      await apiFetch(`payment/verify/${record.id}`, {
         method: 'POST',
         body: JSON.stringify({ action: 'reject', reason: rejectionReason }),
       });
@@ -77,25 +101,22 @@ export default function StaffPaymentVerification() {
     }
   };
 
-  // ✅ Filter by staff role (admin sees all)
-  const rolePayments = useMemo(() => {
-    if (isAdmin) return payments;
-    return payments.filter((p) => normalizeRole(p.department_type) === role);
-  }, [payments, role, isAdmin]);
-
-  const filtered = rolePayments.filter(
-    (p) =>
-      (p.student_name || '').toLowerCase().includes(search.toLowerCase()) ||
-      (p.student_id || '').toLowerCase().includes(search.toLowerCase()) ||
-      (p.transaction_id || '').toLowerCase().includes(search.toLowerCase())
-  );
+  // ✅ No client-side role filter — backend already filters pending/verified by role.
+  const filtered = useMemo(() => {
+    const q = search.toLowerCase();
+    return payments.filter((p: any) =>
+      (p.student_name || '').toLowerCase().includes(q) ||
+      (p.student_id || '').toLowerCase().includes(q) ||
+      (p.transaction_id || '').toLowerCase().includes(q)
+    );
+  }, [payments, search]);
 
   const columns = [
     {
       title: 'Student Name',
       dataIndex: 'student_name',
       key: 'student_name',
-      render: (txt: string, record: PaymentRecord) => (
+      render: (txt: string, record: any) => (
         <div>
           <Text strong>{txt}</Text>
           <div style={{ fontSize: 11, color: '#64748b' }}>ID: {record.student_id}</div>
@@ -128,27 +149,49 @@ export default function StaffPaymentVerification() {
       key: 'payment_date',
     },
     {
+      title: 'Status',
+      dataIndex: 'status',
+      key: 'status',
+      render: (st: string) => {
+        if (st === 'verified') return <Tag color="success" icon={<CheckCircleOutlined />}>Verified</Tag>;
+        if (st === 'rejected') return <Tag color="error">Rejected</Tag>;
+        return <Tag color="warning" icon={<ClockCircleOutlined />}>Pending</Tag>;
+      },
+    },
+    {
       title: 'Actions',
       key: 'actions',
-      render: (_: any, record: PaymentRecord) => (
+      render: (_: any, record: any) => (
         <Space>
-          <Button
-            type="primary"
-            size="small"
-            icon={<CheckOutlined />}
-            onClick={() => handleApprove(record)}
-            style={{ background: '#10b981', border: 'none' }}
-          >
-            Approve Receipt
-          </Button>
-          <Button
-            danger
-            size="small"
-            icon={<CloseOutlined />}
-            onClick={() => setSelectedPayment(record)}
-          >
-            Reject
-          </Button>
+          {record.status === 'pending' && (
+            <>
+              <Button
+                type="primary"
+                size="small"
+                icon={<CheckOutlined />}
+                onClick={() => handleApprove(record)}
+                style={{ background: '#10b981', border: 'none' }}
+              >
+                Approve
+              </Button>
+              <Button
+                danger
+                size="small"
+                icon={<CloseOutlined />}
+                onClick={() => setSelectedPayment(record)}
+              >
+                Reject
+              </Button>
+            </>
+          )}
+          {record.status === 'verified' && (
+            <Text type="success" style={{ fontSize: 12 }}>
+              Verified{record.verified_by_name ? ` by ${record.verified_by_name}` : ''}
+            </Text>
+          )}
+          {record.status === 'rejected' && (
+            <Text type="danger" style={{ fontSize: 12 }}>Rejected</Text>
+          )}
         </Space>
       ),
     },
@@ -160,10 +203,15 @@ export default function StaffPaymentVerification() {
         <Space>
           <DollarOutlined style={{ color: '#10b981' }} />
           <span>
-            Pending Payment Receipts Verification Queue{' '}
+            Payment Receipts Queue{' '}
             {!isAdmin && role ? `(${role.replace(/_/g, ' ').toUpperCase()})` : ''}
           </span>
         </Space>
+      }
+      extra={
+        <Button icon={<ReloadOutlined />} onClick={loadPayments} loading={loading}>
+          Refresh
+        </Button>
       }
       style={{ borderRadius: 16 }}
     >
@@ -181,14 +229,14 @@ export default function StaffPaymentVerification() {
         rowKey="id"
         loading={loading}
         pagination={{ pageSize: 8 }}
-        locale={{ emptyText: 'No pending payments for your office.' }}
+        locale={{ emptyText: 'No payments found for your office.' }}
       />
 
       {/* REJECT MODAL */}
       <Modal
         title="Reject Payment Receipt"
         open={!!selectedPayment}
-        onCancel={() => setSelectedPayment(null)}
+        onCancel={() => { setSelectedPayment(null); setRejectionReason(''); }}
         onOk={() => selectedPayment && handleReject(selectedPayment)}
         okText="Confirm Rejection"
         okButtonProps={{ danger: true }}
