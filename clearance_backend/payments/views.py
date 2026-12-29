@@ -61,16 +61,15 @@ def _backend_base_url(request):
 
 
 # ============================================================
-# ✅ NEW: MATCH A PAYMENT TO A ROLE (supports slug OR step name)
+# ✅ NEW: MATCH A PAYMENT TO A ROLE (slug OR step name)
 # ============================================================
 def _payment_q_for_role(role):
     """
-    Returns a Q object that matches a PaymentRecord to a staff role.
+    Matches a PaymentRecord to a staff role.
 
     Matches either:
-      1. department_type == role slug (e.g. 'librarian') — legacy data
-         when student sent the role slug directly
-      2. department_type == normalize_role(step.name) for ANY active
+      1. department_type == role slug (e.g. 'librarian')
+      2. department_type == normalize_role(step.name) for any active
          workflow step whose role_required == role
          (e.g. 'Main Library' -> 'main_library')
 
@@ -79,16 +78,13 @@ def _payment_q_for_role(role):
     from clearance_app.models import WorkflowStep
 
     q = Q(department_type__iexact=role)
-
     step_names = WorkflowStep.objects.filter(
         role_required__iexact=role,
         is_active=True
     ).values_list('name', flat=True)
-
     for name in step_names:
         if name:
             q |= Q(department_type__iexact=normalize_role(name))
-
     return q
 
 
@@ -129,7 +125,7 @@ def submit_payment(request):
     )
     return Response({
         'message': 'Payment submitted successfully for department verification!',
-        'data': PaymentRecordSerializer(record).data,
+        'data': PaymentRecordSerializer(record, context={'request': request}).data,
     })
 
 
@@ -148,7 +144,9 @@ def pending_payments(request):
         )
 
     qs = qs.order_by('-id')
-    return Response(PaymentRecordSerializer(qs, many=True).data)
+    return Response(
+        PaymentRecordSerializer(qs, many=True, context={'request': request}).data
+    )
 
 
 @api_view(['GET'])
@@ -166,7 +164,9 @@ def verified_payments(request):
         )
 
     qs = qs.order_by('-id')
-    return Response(PaymentRecordSerializer(qs, many=True).data)
+    return Response(
+        PaymentRecordSerializer(qs, many=True, context={'request': request}).data
+    )
 
 
 @api_view(['GET'])
@@ -192,7 +192,6 @@ def verify_payment(request, payment_id):
     except PaymentRecord.DoesNotExist:
         return Response({'detail': 'Payment not found.'}, status=404)
 
-    # ✅ Permission check uses the same matcher (supports slug OR step name)
     if role != 'admin' and not PaymentRecord.objects.filter(
         id=payment_id
     ).filter(_payment_q_for_role(role)).exists():
@@ -218,7 +217,7 @@ def verify_payment(request, payment_id):
     return Response({
         'message': f'Payment {action_word} successfully!',
         'status': record.status,
-        'data': PaymentRecordSerializer(record).data,
+        'data': PaymentRecordSerializer(record, context={'request': request}).data,
     })
 
 
