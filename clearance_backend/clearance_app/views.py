@@ -350,7 +350,7 @@ def staff_action(request, form_id):
 
 
 # ============================================================
-# ✅ NEW: STAFF DISPUTE QUEUE (DYNAMIC BY WORKFLOW ROLE)
+# ✅ STAFF DISPUTE QUEUE (DYNAMIC BY WORKFLOW ROLE)
 # ============================================================
 
 @api_view(['GET'])
@@ -617,7 +617,7 @@ def public_track(request):
 
 
 # ============================================================
-# ✅ NEW: PUBLIC OFFICE DIRECTORY (works without login)
+# ✅ PUBLIC OFFICE DIRECTORY (works without login)
 # ============================================================
 
 @api_view(['GET'])
@@ -680,7 +680,7 @@ def public_checklist(request):
 
 
 # ============================================================
-# DYNAMIC PROPERTY EXIT PASS ENDPOINTS
+# ✅ DYNAMIC PROPERTY EXIT PASS ENDPOINTS (FIXED)
 # ============================================================
 
 @api_view(['GET', 'POST'])
@@ -689,21 +689,33 @@ def student_exit_pass(request):
     if normalize_role(request.user.role) != 'student':
         return Response({'detail': 'Only students can request exit passes.'}, status=403)
 
-    exit_pass, created = PropertyExitPass.objects.get_or_create(
-        student=request.user,
-        defaults={'target_department': 'dormitory'}
-    )
+    # ✅ Do NOT auto-create with legacy 'dormitory'; fetch existing pass only
+    exit_pass = PropertyExitPass.objects.filter(student=request.user).first()
 
     if request.method == 'GET':
+        if not exit_pass:
+            return Response({
+                'status': 'draft',
+                'items': [],
+                'target_department': '',
+            })
         return Response(PropertyExitPassSerializer(exit_pass).data)
 
     items = request.data.get('items', [])
     if not items:
         return Response({'detail': 'You must add at least one item.'}, status=400)
 
-    target = normalize_role(
-        request.data.get('target_department') or exit_pass.target_department or 'dormitory'
-    )
+    target = normalize_role(request.data.get('target_department') or '')
+
+    if not target:
+        # ✅ Dynamic fallback: prefer active dormitory_* step, otherwise first active step
+        steps = WorkflowStep.objects.filter(is_active=True).order_by('order', 'id')
+        dorm_step = steps.filter(role_required__istartswith='dormitory').first()
+        first_step = dorm_step or steps.first()
+        target = normalize_role(first_step.role_required) if first_step else 'dormitory'
+
+    if not exit_pass:
+        exit_pass = PropertyExitPass(student=request.user)
 
     exit_pass.target_department = target
     exit_pass.items = items
@@ -748,6 +760,8 @@ def student_exit_pass_detail(request, pk):
 @api_view(['GET'])
 @permission_classes([IsAuthenticated])
 def dorm_exit_passes(request):
+    from django.db.models import Q
+
     role = normalize_role(request.user.role)
     if role == 'student':
         return Response({'detail': 'Students cannot view the staff queue.'}, status=403)
@@ -755,7 +769,15 @@ def dorm_exit_passes(request):
     passes = PropertyExitPass.objects.filter(status='pending').order_by('-created_at')
 
     if role != 'admin':
-        passes = passes.filter(target_department__iexact=role)
+        if role.startswith('dormitory'):
+            # ✅ dormitory_main also sees legacy 'dormitory' / 'dormitory_proctor' passes
+            passes = passes.filter(
+                Q(target_department__iexact=role) |
+                Q(target_department__iexact='dormitory') |
+                Q(target_department__iexact='dormitory_proctor')
+            )
+        else:
+            passes = passes.filter(target_department__iexact=role)
 
     return Response(PropertyExitPassSerializer(passes, many=True).data)
 
@@ -772,7 +794,14 @@ def dorm_validate_exit_pass(request, pk):
         return Response({'detail': 'Exit pass not found.'}, status=404)
 
     target_role = normalize_role(exit_pass.target_department or 'dormitory')
-    if role != 'admin' and role != target_role:
+
+    # ✅ Allow dormitory_* staff to validate legacy 'dormitory' / 'dormitory_proctor' passes
+    allowed = (
+        role == 'admin'
+        or role == target_role
+        or (role.startswith('dormitory') and target_role in ('dormitory', 'dormitory_proctor'))
+    )
+    if not allowed:
         return Response({'detail': 'This exit pass belongs to another office.'}, status=403)
 
     action = request.data.get('action')
