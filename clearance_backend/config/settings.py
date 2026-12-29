@@ -42,7 +42,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
-    'django.contrib.messages.middleware.MessageMiddleware',
+    'django.middleware.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
@@ -162,7 +162,5 @@ FRONTEND_URL = config('FRONTEND_URL', default='http://localhost:5173').rstrip('/
 # ============================================================
 GEMINI_API_KEY = config('GEMINI_API_KEY', default='').strip().strip('"').strip("'")
 
-# ✅ FIXED: use a real fast Flash model. `gemini-3.5-flash` does not exist
-# and was causing random AI failures / slow fallback loops.
-# Fast stable models: gemini-2.5-flash (recommended), gemini-2.0-flash-exp
-GEMINI_MODEL = config('GEMINI_MODEL', default='gemini-2.5-flash').strip()
+# ✅ Replacement model per the 404 log for new API keys
+GEMINI_MODEL = config('GEMINI_MODEL', default='gemini-3.5-flash-lite').strip()
