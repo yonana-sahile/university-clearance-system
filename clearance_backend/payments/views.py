@@ -4,6 +4,7 @@ from django.conf import settings
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.http import HttpResponse
+from django.db.models import Q
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
@@ -20,32 +21,23 @@ from accounts.models import normalize_role
 # ============================================================
 
 def _clean_chapa_key():
-    """Remove accidental spaces/quotes from Render environment variable."""
     key = getattr(settings, 'CHAPA_SECRET_KEY', '') or ''
     return key.strip().strip('"').strip("'")
 
 
 def _clean_et_phone_intl(phone):
-    """
-    Chapa v2 expects international phone format: +2519XXXXXXXX.
-    """
     if not phone:
         return '+251900000000'
-
     p = str(phone).strip().replace(' ', '').replace('-', '')
-
     if p.startswith('+251'):
         p = p[4:]
     elif p.startswith('251'):
         p = p[3:]
     elif p.startswith('0'):
         p = p[1:]
-
     p = ''.join(ch for ch in p if ch.isdigit())
-
     if len(p) == 9 and p.startswith(('9', '7')):
         return f'+251{p}'
-
     return '+251900000000'
 
 
@@ -69,7 +61,39 @@ def _backend_base_url(request):
 
 
 # ============================================================
-# PAYMENT METHODS / MANUAL PAYMENTS (UNCHANGED)
+# ✅ NEW: MATCH A PAYMENT TO A ROLE (supports slug OR step name)
+# ============================================================
+def _payment_q_for_role(role):
+    """
+    Returns a Q object that matches a PaymentRecord to a staff role.
+
+    Matches either:
+      1. department_type == role slug (e.g. 'librarian') — legacy data
+         when student sent the role slug directly
+      2. department_type == normalize_role(step.name) for ANY active
+         workflow step whose role_required == role
+         (e.g. 'Main Library' -> 'main_library')
+
+    Dynamic: works for any role admin adds to the workflow.
+    """
+    from clearance_app.models import WorkflowStep
+
+    q = Q(department_type__iexact=role)
+
+    step_names = WorkflowStep.objects.filter(
+        role_required__iexact=role,
+        is_active=True
+    ).values_list('name', flat=True)
+
+    for name in step_names:
+        if name:
+            q |= Q(department_type__iexact=normalize_role(name))
+
+    return q
+
+
+# ============================================================
+# PAYMENT METHODS / MANUAL PAYMENTS
 # ============================================================
 
 @api_view(['GET'])
@@ -119,9 +143,8 @@ def pending_payments(request):
     elif role == 'admin':
         qs = PaymentRecord.objects.filter(status='pending')
     else:
-        qs = PaymentRecord.objects.filter(
-            status='pending',
-            department_type__iexact=role
+        qs = PaymentRecord.objects.filter(status='pending').filter(
+            _payment_q_for_role(role)
         )
 
     qs = qs.order_by('-id')
@@ -139,7 +162,7 @@ def verified_payments(request):
         qs = PaymentRecord.objects.exclude(status='pending')
     else:
         qs = PaymentRecord.objects.exclude(status='pending').filter(
-            department_type__iexact=role
+            _payment_q_for_role(role)
         )
 
     qs = qs.order_by('-id')
@@ -169,7 +192,10 @@ def verify_payment(request, payment_id):
     except PaymentRecord.DoesNotExist:
         return Response({'detail': 'Payment not found.'}, status=404)
 
-    if role != 'admin' and normalize_role(record.department_type) != role:
+    # ✅ Permission check uses the same matcher (supports slug OR step name)
+    if role != 'admin' and not PaymentRecord.objects.filter(
+        id=payment_id
+    ).filter(_payment_q_for_role(role)).exists():
         return Response(
             {'detail': 'This payment belongs to another department.'},
             status=403
@@ -203,13 +229,6 @@ def verify_payment(request, payment_id):
 @api_view(['POST'])
 @permission_classes([IsAuthenticated])
 def initiate_chapa_payment(request):
-    """
-    Chapa API v2 hosted checkout.
-    Requires a CHAPA_TEST_PRIV_... (or CHAPA_LIVE_PRIV_...) key
-    from dashboard.chapa.global.
-    """
-
-    # 1. Validate amount (user sends ETB, e.g. 350)
     try:
         amount_etb = float(request.data.get('amount') or 0)
     except (TypeError, ValueError):
@@ -218,13 +237,9 @@ def initiate_chapa_payment(request):
     if amount_etb <= 0:
         return Response({'detail': 'Amount must be greater than 0.'}, status=400)
 
-    # ✅ Chapa v2 expects integer cents: 350 ETB -> 35000
     amount_cents = int(round(amount_etb * 100))
-
-    # 2. Normalize dynamic department
     department = normalize_role(request.data.get('department_type') or 'librarian')
 
-    # 3. Validate secret key
     secret_key = _clean_chapa_key()
     if not secret_key:
         return Response(
@@ -243,11 +258,8 @@ def initiate_chapa_payment(request):
             status=400
         )
 
-    # 4. Unique merchant reference (max 20 chars in v2)
     ref_base = (request.user.id_number or str(request.user.id))[-8:]
     merchant_reference = f"MAU{ref_base}{int(timezone.now().timestamp())}"[:20]
-
-    # 5. Idempotency key required by v2
     idempotency_key = f"idem-{merchant_reference}"
 
     return_url = f"{_frontend_base_url(request)}/payment"
@@ -338,14 +350,6 @@ def initiate_chapa_payment(request):
 
 @csrf_exempt
 def chapa_webhook(request):
-    """
-    Chapa v2 webhook.
-    Payment event shape:
-      webhook_type: "payment"
-      event: "payment.success"
-      status: "success"
-      merchant_reference: "MAU..."
-    """
     if request.method != 'POST':
         return HttpResponse(status=405)
 
