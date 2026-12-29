@@ -350,6 +350,103 @@ def staff_action(request, form_id):
 
 
 # ============================================================
+# ✅ NEW: STAFF DISPUTE QUEUE (DYNAMIC BY WORKFLOW ROLE)
+# ============================================================
+
+@api_view(['GET'])
+@permission_classes([IsAuthenticated])
+def staff_disputes(request):
+    """
+    Staff view of dispute appeals.
+    - admin / studentaffairs → see ALL disputes
+    - other roles → see disputes whose `department` matches a workflow
+      step name for their role (dynamic — works for any role in workflow)
+    """
+    role = normalize_role(request.user.role)
+    if role == 'student':
+        return Response({'detail': 'Students cannot view the disputes queue.'}, status=403)
+
+    if role in ('admin', 'studentaffairs'):
+        qs = Dispute.objects.all().order_by('-created_at')
+    else:
+        step_names = list(
+            WorkflowStep.objects.filter(
+                role_required__iexact=role,
+                is_active=True
+            ).values_list('name', flat=True)
+        )
+        if step_names:
+            qs = Dispute.objects.filter(department__in=step_names).order_by('-created_at')
+        else:
+            qs = Dispute.objects.none()
+
+    return Response(DisputeSerializer(qs, many=True).data)
+
+
+@api_view(['POST'])
+@permission_classes([IsAuthenticated])
+def staff_dispute_action(request, pk):
+    """
+    Staff resolves a dispute.
+    Body: { action: 'grant' | 'reject' | 'hearing' | 'review', note: '...' }
+    """
+    role = normalize_role(request.user.role)
+    if role == 'student':
+        return Response({'detail': 'Students cannot act on disputes.'}, status=403)
+
+    dispute = Dispute.objects.filter(id=pk).first()
+    if not dispute:
+        return Response({'detail': 'Dispute not found.'}, status=404)
+
+    # Permission check — admin/studentaffairs can act on any; others only
+    # disputes targeting their workflow step names
+    if role not in ('admin', 'studentaffairs'):
+        step_names = list(
+            WorkflowStep.objects.filter(
+                role_required__iexact=role,
+                is_active=True
+            ).values_list('name', flat=True)
+        )
+        if dispute.department not in step_names:
+            return Response({'detail': 'This dispute belongs to another office.'}, status=403)
+
+    action = (request.data.get('action') or '').lower()
+    action_map = {
+        'grant': 'granted',
+        'reject': 'rejected',
+        'hearing': 'hearing',
+        'review': 'under_review',
+    }
+    if action not in action_map:
+        return Response(
+            {'detail': "action must be one of: grant, reject, hearing, review"},
+            status=400
+        )
+
+    dispute.status = action_map[action]
+    dispute.resolution_note = request.data.get('note', '')
+    dispute.reviewed_by = request.user.get_full_name() or request.user.username
+    dispute.save()
+
+    # Notify the student
+    if dispute.student:
+        status_label = dispute.status.replace('_', ' ').title()
+        Notification.objects.create(
+            user=dispute.student,
+            title=f"Dispute {dispute.ref} — {status_label}",
+            message=(
+                f"Your dispute against {dispute.department} has been marked "
+                f"as '{status_label}'. {dispute.resolution_note}"
+            ).strip(),
+            type=('success' if action == 'grant'
+                  else 'warning' if action in ('reject', 'hearing')
+                  else 'info'),
+        )
+
+    return Response(DisputeSerializer(dispute).data)
+
+
+# ============================================================
 # ADMIN WORKFLOW MANAGEMENT
 # ============================================================
 
