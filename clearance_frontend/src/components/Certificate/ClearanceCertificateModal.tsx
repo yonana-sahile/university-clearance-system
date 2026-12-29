@@ -10,6 +10,15 @@ import type { ClearanceForm } from '../../types';
 
 const { Title, Text, Paragraph } = Typography;
 
+// ✅ Normalizes role/step strings for matching registrar stage
+const normalizeRole = (value: string) =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+
 interface CertificateProps {
   open: boolean;
   onClose: () => void;
@@ -34,8 +43,28 @@ export const ClearanceCertificateModal: React.FC<CertificateProps> = ({
     window.print();
   };
 
-  const clearedCount = stages?.filter((s) => s.approved).length ?? stages?.length ?? 0;
-  const totalCount = stages?.length ?? 0;
+  const safeStages = Array.isArray(stages) ? stages : [];
+  const clearedCount = safeStages.filter((s) => s.approved).length;
+  const totalCount = safeStages.length;
+
+  // ✅ Dynamic Registrar signature: approvedBy → officer → fallback
+  const registrarStage =
+    safeStages.find(
+      (s) =>
+        normalizeRole(s?.key || s?.role || '') === 'registrar' ||
+        normalizeRole(s?.office || s?.title || '').includes('registrar')
+    ) ||
+    safeStages.slice().reverse().find((s) => s?.approved) ||
+    safeStages[safeStages.length - 1];
+
+  const registrarName =
+    registrarStage?.approvedBy ||
+    registrarStage?.officer ||
+    'University Registrar';
+
+  const registrarTitle =
+    registrarStage?.office ||
+    'Office of the University Registrar';
 
   return (
     <Modal
@@ -246,14 +275,15 @@ export const ClearanceCertificateModal: React.FC<CertificateProps> = ({
                   width: 160,
                 }}
               ></div>
+              {/* ✅ DYNAMIC REGISTRAR NAME & TITLE */}
               <Text
                 strong
                 style={{ display: 'block', fontSize: 13, color: '#0f172a' }}
               >
-                Dr. Worku Tesfaye
+                {registrarName}
               </Text>
               <Text type="secondary" style={{ fontSize: 11 }}>
-                University Registrar Director
+                {registrarTitle}
               </Text>
               <Text
                 type="secondary"

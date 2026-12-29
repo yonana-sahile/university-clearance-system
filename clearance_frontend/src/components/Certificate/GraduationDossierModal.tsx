@@ -10,6 +10,15 @@ import type { ClearanceForm, User } from '../../types';
 
 const { Title, Text, Paragraph } = Typography;
 
+// ✅ Normalizes role/step strings for matching registrar stage
+const normalizeRole = (value: string) =>
+  String(value || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[\s\-]+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_+|_+$/g, '');
+
 interface DossierProps {
   open: boolean;
   onClose: () => void;
@@ -33,7 +42,26 @@ export const GraduationDossierModal: React.FC<DossierProps> = ({
     form.id ?? 0
   ).padStart(5, '0')}`;
 
-  const totalOffices = stages.length;
+  const safeStages = Array.isArray(stages) ? stages : [];
+  const totalOffices = safeStages.length;
+
+  // ✅ Dynamic Registrar signature: approvedBy → officer → fallback
+  const registrarStage =
+    safeStages.find(
+      (s) =>
+        normalizeRole(s?.key || s?.role || '') === 'registrar' ||
+        normalizeRole(s?.office || s?.title || '').includes('registrar')
+    ) ||
+    safeStages.slice().reverse().find((s) => s?.approved) ||
+    safeStages[safeStages.length - 1];
+
+  const registrarName =
+    registrarStage?.approvedBy ||
+    registrarStage?.officer ||
+    'University Registrar';
+
+  const registrarTitle =
+    registrarStage?.office || 'University Registrar';
 
   // ✅ Dynamic verification URL (works on localhost and Vercel)
   const verifyUrl = `${window.location.origin}/verify-certificate?id=${certificateId}`;
@@ -220,6 +248,7 @@ export const GraduationDossierModal: React.FC<DossierProps> = ({
               </div>
             </Col>
             <Col span={7} style={{ textAlign: 'right' }}>
+              {/* ✅ DYNAMIC REGISTRAR NAME & TITLE */}
               <div
                 style={{
                   borderBottom: '1px solid #0f172a',
@@ -227,10 +256,10 @@ export const GraduationDossierModal: React.FC<DossierProps> = ({
                   fontWeight: 'bold',
                 }}
               >
-                Dr. Tsegaye Gebre
+                {registrarName}
               </div>
               <div style={{ fontSize: 11, color: '#64748b' }}>
-                University Registrar
+                {registrarTitle}
               </div>
             </Col>
           </Row>
@@ -293,20 +322,23 @@ export const GraduationDossierModal: React.FC<DossierProps> = ({
           <Table
             size="small"
             pagination={false}
-            dataSource={stages.map((s, i) => ({
+            dataSource={safeStages.map((s, i) => ({
               key: s.id || s.key,
               no: i + 1,
               office: s.title,
               note: s.note,
               status: s.approved ? 'CLEARED' : 'PENDING',
+              signedBy: s.approvedBy || s.officer || '—',
             }))}
             columns={[
               { title: '#', dataIndex: 'no', width: 40 },
               { title: 'Office / Checkpoint', dataIndex: 'office' },
               { title: 'Sign-off Note', dataIndex: 'note' },
+              { title: 'Signed By', dataIndex: 'signedBy', width: 160 },
               {
                 title: 'Status',
                 dataIndex: 'status',
+                width: 100,
                 render: (val: string) => (
                   <Tag color={val === 'CLEARED' ? 'success' : 'warning'}>
                     {val}
