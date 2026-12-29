@@ -3,6 +3,8 @@ from . import views
 
 urlpatterns = [
     path('public/track', views.public_track),
+    path('public/offices', views.public_offices),          # ✅ NEW: public Office Directory (dynamic, no auth)
+    path('public/checklist', views.public_checklist),
     path('student/dashboard', views.student_dashboard),
     path('student/forms', views.student_forms),
     path('forms/submit', views.submit_form),
@@ -17,7 +19,6 @@ urlpatterns = [
     path('admin/workflow/<int:pk>', views.admin_workflow_step_detail),
     path('staff/checklist', views.staff_checklist),
     path('staff/checklist/<int:pk>', views.staff_checklist_detail),
-    path('public/checklist', views.public_checklist),
     path('student/exit-pass', views.student_exit_pass),
     path('student/exit-pass/<int:pk>', views.student_exit_pass_detail),
     path('dorm/exit-passes', views.dorm_exit_passes),
@@ -30,7 +31,7 @@ urlpatterns = [
     path('staff/documents', views.staff_documents),
     path('staff/documents/<int:pk>/action', views.staff_document_action),
 
-    # ✅ NEW: Staff disputes queue (dynamic for any workflow role)
+    # ✅ Staff disputes queue (dynamic for any workflow role)
     path('staff/disputes', views.staff_disputes),
     path('staff/disputes/<int:pk>/action', views.staff_dispute_action),
 ]
