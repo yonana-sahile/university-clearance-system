@@ -26,6 +26,9 @@ const normalizeRole = (value: string) =>
     .replace(/_+/g, '_')
     .replace(/^_+|_+$/g, '');
 
+const formatOfficeLabel = (value: string) =>
+  (value || 'dormitory').replace(/_/g, ' ').toUpperCase();
+
 export default function GenericStaffPage() {
   const [forms, setForms] = useState<ClearanceForm[]>([]);
   const [loading, setLoading] = useState(true);
@@ -68,7 +71,7 @@ export default function GenericStaffPage() {
   const [payNote, setPayNote] = useState('');
   const [payActionLoading, setPayActionLoading] = useState<number | null>(null);
 
-  // ✅ NEW: Support chat
+  // Support chat
   const [selectedStaffChatRoom, setSelectedStaffChatRoom] = useState<any | null>(null);
 
   const params = useParams();
@@ -88,6 +91,7 @@ export default function GenericStaffPage() {
     loadExitPasses();
     loadDisputes();
     loadPayments();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const loadData = async () => {
@@ -128,6 +132,7 @@ export default function GenericStaffPage() {
       setExitPasses(Array.isArray(data) ? data : []);
     } catch (err: any) {
       console.error('Failed to load exit passes:', err);
+      setExitPasses([]);
     } finally {
       setExitPassLoading(false);
     }
@@ -398,7 +403,7 @@ export default function GenericStaffPage() {
       dataIndex: 'target_department',
       key: 'target_department',
       render: (d: string) => (
-        <Tag color="purple">{(d || '').replace(/_/g, ' ').toUpperCase()}</Tag>
+        <Tag color="purple">{formatOfficeLabel(d)}</Tag>
       ),
     },
     {
@@ -480,7 +485,7 @@ export default function GenericStaffPage() {
       dataIndex: 'target_department',
       key: 'target_department',
       render: (d: string) => (
-        <Tag color="blue">{(d || 'dormitory').replace(/_/g, ' ').toUpperCase()}</Tag>
+        <Tag color="blue">{formatOfficeLabel(d)}</Tag>
       ),
     },
     {
@@ -586,7 +591,7 @@ export default function GenericStaffPage() {
       title: 'Office',
       dataIndex: 'department_type',
       key: 'department_type',
-      render: (d: string) => <Tag color="blue">{(d || '').replace(/_/g, ' ').toUpperCase()}</Tag>,
+      render: (d: string) => <Tag color="blue">{formatOfficeLabel(d)}</Tag>,
     },
     {
       title: 'Amount',
@@ -608,9 +613,16 @@ export default function GenericStaffPage() {
     },
     {
       title: 'Date',
-      dataIndex: 'created_at',
-      key: 'created_at',
-      render: (d: string) => <Text style={{ fontSize: 12 }}>{d ? new Date(d).toLocaleDateString() : '—'}</Text>,
+      key: 'date',
+      render: (_: any, r: any) => (
+        <Text style={{ fontSize: 12 }}>
+          {r.payment_date
+            ? new Date(r.payment_date).toLocaleDateString()
+            : r.created_at
+              ? new Date(r.created_at).toLocaleDateString()
+              : '—'}
+        </Text>
+      ),
     },
     {
       title: 'Action',
@@ -731,7 +743,7 @@ export default function GenericStaffPage() {
         />
       </Card>
 
-      {/* ✅ 6. NEW: SUPPORT CHAT */}
+      {/* 6. SUPPORT CHAT */}
       <Card style={{ borderRadius: 16, marginBottom: 24 }}>
         <Title level={4} style={{ marginTop: 0 }}>
           <MessageOutlined style={{ color: '#06b6d4', marginRight: 8 }} />
@@ -831,7 +843,7 @@ export default function GenericStaffPage() {
               <Text strong>Student: </Text>{selectedPass.student_name} ({selectedPass.student_id_num})
               <br />
               <Text strong>Target Office: </Text>
-              <Tag color="blue">{(selectedPass.target_department || 'dormitory').replace(/_/g, ' ').toUpperCase()}</Tag>
+              <Tag color="blue">{formatOfficeLabel(selectedPass.target_department)}</Tag>
             </div>
             <ul style={{
               background: '#f8fafc', padding: '16px 32px', borderRadius: 8,
@@ -903,7 +915,7 @@ export default function GenericStaffPage() {
               style={{ width: '100%', marginTop: 6, marginBottom: 12 }}
               size="large"
               options={[
-                { value: 'grant', label: '✅ Grant — Resolve in student\'s favor' },
+                { value: 'grant', label: "✅ Grant — Resolve in student's favor" },
                 { value: 'reject', label: '❌ Reject — Uphold the hold' },
                 { value: 'hearing', label: '📅 Schedule Hearing — Committee review needed' },
                 { value: 'review', label: '🔄 Keep Under Review — More investigation' },
@@ -965,7 +977,7 @@ export default function GenericStaffPage() {
                 <Col span={12}>
                   <Text type="secondary" style={{ fontSize: 12 }}>Office</Text>
                   <div>
-                    <Tag color="blue">{(selectedPay.department_type || '').replace(/_/g, ' ').toUpperCase()}</Tag>
+                    <Tag color="blue">{formatOfficeLabel(selectedPay.department_type)}</Tag>
                   </div>
                 </Col>
                 <Col span={12}>
