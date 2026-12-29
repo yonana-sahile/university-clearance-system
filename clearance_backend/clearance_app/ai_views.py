@@ -1,5 +1,7 @@
+import time
 from django.conf import settings
 from google import genai
+from google.genai import types as genai_types
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -8,6 +10,133 @@ from .models import ClearanceForm, WorkflowStep
 from payments.models import DueRecord, PaymentRecord
 
 
+# ============================================================
+# CONFIG
+# ============================================================
+# Fast model (real, supported name). Falls back safely.
+DEFAULT_MODEL = "gemini-2.5-flash"   # ✅ fast + reliable for chat
+MAX_OUTPUT_TOKENS = 300              # short answers → much faster
+TEMPERATURE = 0.4
+REQUEST_TIMEOUT = 20                 # seconds per attempt
+MAX_RETRIES = 2                      # total attempts = 1 + retries
+FALLBACK_REPLY = (
+    "The AI assistant is busy right now. Please try again in a few seconds, "
+    "or contact the relevant office from the Office Directory."
+)
+
+
+# ============================================================
+# HELPER: trim context so prompt stays tiny & fast
+# ============================================================
+def _build_context(user):
+    # ✅ Only essential workflow fields — no lat/lng/building/officer/etc.
+    workflow_steps = list(
+        WorkflowStep.objects.filter(is_active=True)
+        .order_by('order', 'id')
+        .values('name', 'role_required', 'hours', 'requirements')
+    )
+
+    context = {'workflow_offices': workflow_steps}
+
+    if user and user.is_authenticated:
+        form = (
+            ClearanceForm.objects.filter(id_number=user.id_number)
+            .order_by('-id')
+            .first()
+        )
+
+        context['student'] = {
+            'name': user.full_name(),
+            'id_number': user.id_number,
+            'department': user.department.name if getattr(user, 'department', None) else None,
+            'college': user.college.name if getattr(user, 'college', None) else None,
+        }
+
+        if form:
+            # ✅ Only last 6 approvals (not full history)
+            approvals = [
+                {
+                    'step': a.step.name if a.step else None,
+                    'status': a.status,
+                    'note': a.note,
+                }
+                for a in form.approvals.order_by('-timestamp')[:6]
+            ]
+
+            current_step = None
+            if form.current_step:
+                current_step = {
+                    'name': form.current_step.name,
+                    'role_required': form.current_step.role_required,
+                    'order': form.current_step.order,
+                }
+
+            context['clearance'] = {
+                'overall_status': form.overall_status,
+                'current_step': current_step,
+                'recent_approvals': approvals,
+            }
+        else:
+            context['clearance'] = {'overall_status': 'not_submitted'}
+
+        # ✅ Only pending / recent payments (cap 5)
+        payments = list(
+            PaymentRecord.objects.filter(student=user)
+            .order_by('-id')
+            .values('transaction_id', 'department_type', 'amount', 'status')[:5]
+        )
+        context['payments'] = payments
+
+        # ✅ Only unpaid dues
+        dues = list(
+            DueRecord.objects.filter(student_id=user.id_number)
+            .exclude(status='paid')
+            .values('description', 'amount', 'status', 'department_type')[:5]
+        )
+        context['dues'] = dues
+
+    return context
+
+
+# ============================================================
+# HELPER: single Gemini call with retry + timeout
+# ============================================================
+def _call_gemini(api_key, model_name, prompt):
+    client = genai.Client(api_key=api_key)
+
+    config = genai_types.GenerateContentConfig(
+        max_output_tokens=MAX_OUTPUT_TOKENS,
+        temperature=TEMPERATURE,
+    )
+
+    last_error = None
+    for attempt in range(MAX_RETRIES + 1):
+        try:
+            response = client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=config,
+            )
+            text = (getattr(response, 'text', None) or '').strip()
+            if text:
+                return text, None
+            last_error = 'empty_response'
+        except Exception as e:
+            last_error = str(e)
+            # Retry only on likely-transient errors
+            msg = str(e).lower()
+            if any(k in msg for k in ('429', 'quota', 'rate', '500', '503', 'timeout', 'deadline')):
+                time.sleep(1.5 * (attempt + 1))
+                continue
+            # Non-retryable (bad key, invalid model, etc.) → stop
+            break
+
+    return None, last_error
+
+
+# ============================================================
+# MAIN VIEW
+# ============================================================
 @api_view(['POST'])
 @permission_classes([AllowAny])
 def ai_assistant_chat(request):
@@ -22,91 +151,32 @@ def ai_assistant_chat(request):
             status=200,
         )
 
-    # ---------- 1. Build structured JSON context ----------
-    workflow_steps = list(
-        WorkflowStep.objects.filter(is_active=True)
-        .order_by('order', 'id')
-        .values(
-            'name', 'role_required', 'building', 'officer',
-            'phone', 'email', 'hours', 'requirements'
-        )
-    )
+    context = _build_context(request.user)
 
-    context = {
-        'workflow_offices': workflow_steps,
-    }
-
-    user = request.user
-    if user and user.is_authenticated:
-        form = (
-            ClearanceForm.objects.filter(id_number=user.id_number)
-            .order_by('-id')
-            .first()
-        )
-
-        approvals = []
-        current_step = None
-        if form:
-            if form.current_step:
-                current_step = {
-                    'name': form.current_step.name,
-                    'role_required': form.current_step.role_required,
-                    'order': form.current_step.order,
-                }
-            approvals = [
-                {
-                    'step': a.step.name if a.step else None,
-                    'status': a.status,
-                    'note': a.note,
-                    'approved_by': a.approved_by.full_name() if a.approved_by else None,
-                }
-                for a in form.approvals.all()
-            ]
-
-        payments = list(
-            PaymentRecord.objects.filter(student=user)
-            .values('transaction_id', 'department_type', 'amount', 'status', 'note')
-        )
-        dues = list(
-            DueRecord.objects.filter(student_id=user.id_number)
-            .values('description', 'amount', 'status', 'department_type')
-        )
-
-        context['student'] = {
-            'name': user.full_name(),
-            'id_number': user.id_number,
-            'department': user.department.name if getattr(user, 'department', None) else None,
-            'college': user.college.name if getattr(user, 'college', None) else None,
-        }
-        context['clearance'] = {
-            'overall_status': form.overall_status if form else 'not_submitted',
-            'current_step': current_step,
-            'approvals': approvals,
-        } if form else None
-        context['payments'] = payments
-        context['dues'] = dues
-
-    # ---------- 2. Build prompt ----------
     prompt = (
         "You are the Mekdela Amba University clearance assistant. "
         "Answer the student using ONLY the JSON data below. "
         "If the answer is not in the data, say you don't know and suggest "
-        "contacting the relevant office. Be short (2-4 sentences). "
+        "contacting the relevant office. Be short (2-4 sentences max). "
         "Do not invent rules, statuses, or amounts.\n\n"
         f"DATA (JSON):\n{context}\n\n"
         f"STUDENT QUESTION:\n{question}"
     )
 
-    # ---------- 3. Call Gemini via google-genai SDK ----------
-    model_name = getattr(settings, 'GEMINI_MODEL', 'gemini-3.5-flash')
-    try:
-        client = genai.Client(api_key=api_key)
-        response = client.models.generate_content(
-            model=model_name,
-            contents=prompt,
-        )
-        reply = (getattr(response, 'text', None) or '').strip() or 'Sorry, I could not generate a response.'
-    except Exception as e:
-        reply = f"AI error: {str(e)}"
+    # ✅ Prefer env override; else safe default
+    model_name = (
+        getattr(settings, 'GEMINI_MODEL', '') or DEFAULT_MODEL
+    ).strip()
 
-    return Response({'reply': reply, 'context_used': context})
+    reply, err = _call_gemini(api_key, model_name, prompt)
+
+    if not reply:
+        # Log for Render diagnostics (visible in Render logs)
+        print("GEMINI AI ERROR:", model_name, "->", err)
+        return Response(
+            {'reply': FALLBACK_REPLY, 'fallback': True},
+            status=200,
+        )
+
+    # ✅ Do NOT echo context back to the browser (keeps response small & fast)
+    return Response({'reply': reply}, status=200)
