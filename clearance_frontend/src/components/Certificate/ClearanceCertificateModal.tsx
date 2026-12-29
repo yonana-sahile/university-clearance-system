@@ -273,22 +273,32 @@ export const ClearanceCertificateModal: React.FC<CertificateProps> = ({
               borderTop: '2px dashed #e2e8f0',
             }}
           >
+            {/* ✅ FIXED: Registrar name now sits ON the signature line */}
             <Col xs={8} style={{ textAlign: 'left' }}>
-              <div
-                style={{
-                  marginBottom: 40,
-                  borderBottom: '1px solid #0f172a',
-                  width: 160,
-                }}
-              ></div>
-              {/* ✅ DYNAMIC REGISTRAR NAME & TITLE */}
-              <Text
-                strong
-                style={{ display: 'block', fontSize: 13, color: '#0f172a' }}
-              >
-                {registrarName}
-              </Text>
-              <Text type="secondary" style={{ fontSize: 11 }}>
+              <div style={{ width: 180 }}>
+                {/* Name ON the line (above the border) */}
+                <Text
+                  strong
+                  style={{
+                    display: 'block',
+                    fontSize: 14,
+                    color: '#0f172a',
+                    fontStyle: 'italic',
+                    fontFamily: 'Georgia, serif',
+                    paddingBottom: 4,
+                  }}
+                >
+                  {registrarName}
+                </Text>
+                {/* Signature line below the name */}
+                <div
+                  style={{
+                    borderBottom: '1.5px solid #0f172a',
+                    marginBottom: 8,
+                  }}
+                />
+              </div>
+              <Text type="secondary" style={{ fontSize: 11, display: 'block' }}>
                 {registrarTitle}
               </Text>
               <Text
