@@ -16,6 +16,7 @@ export default function ChatRooms({ onSelectRoom, selectedRoomId }: Props) {
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState('');
   const user = getSession();
+  const isStaff = !!(user && user.role && user.role !== 'student');
 
   useEffect(() => {
     loadRooms();
@@ -41,6 +42,25 @@ export default function ChatRooms({ onSelectRoom, selectedRoomId }: Props) {
       (r.staff_name || '').toLowerCase().includes(search.toLowerCase())
   );
 
+  // ✅ Role-aware display
+  const displayTitle = (room: ChatRoom) => {
+    if (isStaff) {
+      return (
+        (room as any).student_name ||
+        (room as any).student?.full_name ||
+        room.name ||
+        room.staff_name ||
+        'Student'
+      );
+    }
+    return room.name || room.staff_name || room.student_name;
+  };
+
+  const displaySub = (room: ChatRoom) => {
+    if (!isStaff) return null;
+    return room.name || ((room as any).staff_role || '').replace(/_/g, ' ');
+  };
+
   return (
     <Card
       title={
@@ -54,7 +74,7 @@ export default function ChatRooms({ onSelectRoom, selectedRoomId }: Props) {
     >
       <Input
         prefix={<SearchOutlined style={{ color: '#94a3b8' }} />}
-        placeholder="Search conversation..."
+        placeholder={isStaff ? 'Search student...' : 'Search conversation...'}
         value={search}
         onChange={(e) => setSearch(e.target.value)}
         style={{ marginBottom: 12, borderRadius: 10 }}
@@ -64,10 +84,15 @@ export default function ChatRooms({ onSelectRoom, selectedRoomId }: Props) {
         <div style={{ padding: 24, textAlign: 'center' }}>
           <Spin />
         </div>
+      ) : filtered.length === 0 ? (
+        <div style={{ padding: 24, textAlign: 'center', color: '#94a3b8', fontSize: 12 }}>
+          {isStaff ? 'No student conversations yet.' : 'No support rooms yet.'}
+        </div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
           {filtered.map((room: ChatRoom) => {
             const isSelected = room.id === selectedRoomId;
+            const sub = displaySub(room);
             return (
               <div
                 key={room.id}
@@ -79,7 +104,7 @@ export default function ChatRooms({ onSelectRoom, selectedRoomId }: Props) {
                   background: isSelected
                     ? 'rgba(37, 99, 235, 0.08)'
                     : 'transparent',
-                  borderLeft: isSelected ? '4px solid #2563eb' : 'none',
+                  borderLeft: isSelected ? '4px solid #2563eb' : '4px solid transparent',
                   transition: 'background 0.2s',
                   display: 'flex',
                   alignItems: 'center',
@@ -100,8 +125,8 @@ export default function ChatRooms({ onSelectRoom, selectedRoomId }: Props) {
                       alignItems: 'center',
                     }}
                   >
-                    <Text strong style={{ fontSize: 13 }}>
-                      {room.name || room.staff_name || room.student_name}
+                    <Text strong style={{ fontSize: 13 }} ellipsis>
+                      {displayTitle(room)}
                     </Text>
                     {room.last_message_time && (
                       <Text type="secondary" style={{ fontSize: 10 }}>
@@ -112,6 +137,14 @@ export default function ChatRooms({ onSelectRoom, selectedRoomId }: Props) {
                       </Text>
                     )}
                   </div>
+                  {sub && (
+                    <Text
+                      type="secondary"
+                      style={{ fontSize: 10, display: 'block', color: '#2563eb', fontWeight: 600 }}
+                    >
+                      {sub}
+                    </Text>
+                  )}
                   <Text
                     type="secondary"
                     ellipsis
