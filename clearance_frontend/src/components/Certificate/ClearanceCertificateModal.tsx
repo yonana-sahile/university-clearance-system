@@ -10,7 +10,6 @@ import type { ClearanceForm } from '../../types';
 
 const { Title, Text, Paragraph } = Typography;
 
-// ✅ Normalizes role/step strings for matching registrar stage
 const normalizeRole = (value: string) =>
   String(value || '')
     .trim()
@@ -23,7 +22,7 @@ interface CertificateProps {
   open: boolean;
   onClose: () => void;
   form: ClearanceForm | null;
-  stages?: any[]; // ✅ optional dynamic stages prop
+  stages?: any[];
 }
 
 export const ClearanceCertificateModal: React.FC<CertificateProps> = ({
@@ -47,7 +46,7 @@ export const ClearanceCertificateModal: React.FC<CertificateProps> = ({
   const clearedCount = safeStages.filter((s) => s.approved).length;
   const totalCount = safeStages.length;
 
-  // ✅ Dynamic Registrar signature: approvedBy → officer → fallback
+  // ✅ Find registrar stage from stages (if passed)
   const registrarStage =
     safeStages.find(
       (s) =>
@@ -57,13 +56,20 @@ export const ClearanceCertificateModal: React.FC<CertificateProps> = ({
     safeStages.slice().reverse().find((s) => s?.approved) ||
     safeStages[safeStages.length - 1];
 
+  // ✅ Fallback: use last approved approval directly from form.approvals
+  const approvals = Array.isArray((form as any)?.approvals) ? (form as any).approvals : [];
+  const approvedOnly = approvals.filter((a: any) => a.status === 'approved');
+  const lastApproved = approvedOnly[approvedOnly.length - 1];
+
   const registrarName =
     registrarStage?.approvedBy ||
     registrarStage?.officer ||
+    lastApproved?.approved_by_name ||
     'University Registrar';
 
   const registrarTitle =
     registrarStage?.office ||
+    lastApproved?.step_name ||
     'Office of the University Registrar';
 
   return (
