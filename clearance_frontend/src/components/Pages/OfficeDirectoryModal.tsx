@@ -41,50 +41,40 @@ interface Office {
 const DEFAULT_LAT = 10.984261356839378;
 const DEFAULT_LNG = 39.262387438923724;
 
+// ✅ Neutral fallback (no fake staff names) used only if public/offices fails
 const FALLBACK_OFFICES: Office[] = [
   {
     id: 'departmenthead',
     name: 'Department Head Office',
-    building: 'Engineering Block 03, Room 102',
+    building: 'MAU Main Campus',
     hours: 'Mon - Fri: 8:30 AM - 5:00 PM',
-    officer: 'Dr. Aster Alemayehu',
-    phone: '+251 58 111 2011',
-    email: 'depthead.eng@mau.edu.et',
-    requirements: 'Senior project submission, grade reports clearance, laboratory gear return',
-    lat: DEFAULT_LAT, lng: DEFAULT_LNG
+    officer: 'Office Coordinator',
+    phone: '+251 58 111 2000',
+    email: 'depthead@mau.edu.et',
+    requirements: 'Complete department clearance requirements.',
+    lat: DEFAULT_LAT, lng: DEFAULT_LNG,
   },
   {
     id: 'librarian',
     name: 'University Main Library',
     building: 'Central Library Complex',
     hours: 'Mon - Sat: 8:00 AM - 8:00 PM',
-    officer: 'Mulugeta Yilma',
-    phone: '+251 58 111 2012',
+    officer: 'Office Coordinator',
+    phone: '+251 58 111 2000',
     email: 'library@mau.edu.et',
-    requirements: 'Return all borrowed books, settle overdue fines via Telebirr or CBE Birr',
-    lat: 10.987089453980092, lng: 39.262882820886034
-  },
-  {
-    id: 'sport_officer',
-    name: 'Sports & Athletics',
-    building: 'MAU Sports Gymnasium',
-    hours: 'Mon - Fri: 9:00 AM - 5:00 PM',
-    officer: 'Coach Yosef Kebede',
-    phone: '+251 58 111 2016',
-    email: 'sports@mau.edu.et',
-    requirements: 'Return university jerseys, sports equipment, and gym locker key',
-    lat: DEFAULT_LAT, lng: DEFAULT_LNG
+    requirements: 'Return all borrowed books and settle overdue fines.',
+    lat: DEFAULT_LAT, lng: DEFAULT_LNG,
   },
   {
     id: 'registrar',
     name: 'Office of the University Registrar',
-    building: 'Main Senate Building, Floor 1',
+    building: 'Main Senate Building',
     hours: 'Mon - Fri: 8:00 AM - 5:30 PM',
-    officer: 'Dr. Worku Tesfaye',
+    officer: 'Office Coordinator',
     phone: '+251 58 111 2000',
     email: 'registrar@mau.edu.et',
-    requirements: 'Final official digital clearance seal & degree parchment processing',
-    lat: DEFAULT_LAT, lng: DEFAULT_LNG
+    requirements: 'Final official digital clearance seal & degree parchment processing.',
+    lat: DEFAULT_LAT, lng: DEFAULT_LNG,
   },
 ];
 
@@ -100,18 +90,21 @@ export const OfficeDirectoryModal: React.FC<OfficeDirectoryModalProps> = ({
     typeof window !== 'undefined' ? window.innerWidth < 992 : false
   );
 
-  // ✅ If workflow prop not passed, fetch active workflow steps
+  // ✅ PUBLIC endpoint — works whether logged in or on Home/Header/Footer
   useEffect(() => {
+    if (!open) return;
     if (!workflow || workflow.length === 0) {
-      apiFetch('student/dashboard')
-        .then((res) => setLocalWorkflow(res?.workflow || []))
+      apiFetch('public/offices')
+        .then((res) => {
+          const list = Array.isArray(res) ? res : res?.workflow || [];
+          setLocalWorkflow(list);
+        })
         .catch(() => {});
     }
-  }, [workflow]);
+  }, [workflow, open]);
 
   const effectiveWorkflow = workflow && workflow.length > 0 ? workflow : localWorkflow;
 
-  // ✅ Convert WorkflowStep rows → Office cards (dynamic)
   const offices: Office[] = useMemo(() => {
     const dynamic = (effectiveWorkflow || [])
       .filter((step) => step && step.is_active !== false)
