@@ -30,13 +30,19 @@ class WorkflowStepSerializer(serializers.ModelSerializer):
 
 
 class ClearanceApprovalSerializer(serializers.ModelSerializer):
-    approved_by_name = serializers.CharField(source='approved_by.full_name', read_only=True)
+    approved_by_name = serializers.SerializerMethodField()
     step_name = serializers.CharField(source='step.name', read_only=True)
     step_order = serializers.IntegerField(source='step.order', read_only=True)
 
     class Meta:
         model = ClearanceApproval
         fields = '__all__'
+
+    def get_approved_by_name(self, obj):
+        try:
+            return obj.approved_by.full_name() if obj.approved_by else None
+        except Exception:
+            return None
 
 
 class ClearanceFormSerializer(serializers.ModelSerializer):
@@ -99,13 +105,31 @@ class ChecklistItemSerializer(serializers.ModelSerializer):
 
 
 class PropertyExitPassSerializer(serializers.ModelSerializer):
-    student_name = serializers.CharField(source='student.full_name', read_only=True)
-    student_id_num = serializers.CharField(source='student.id_number', read_only=True)
-    approved_by_name = serializers.CharField(source='approved_by.full_name', read_only=True)
+    student_name = serializers.SerializerMethodField()
+    student_id_num = serializers.SerializerMethodField()
+    approved_by_name = serializers.SerializerMethodField()
 
     class Meta:
         model = PropertyExitPass
         fields = '__all__'
+
+    def get_student_name(self, obj):
+        try:
+            return obj.student.full_name() if obj.student else None
+        except Exception:
+            return None
+
+    def get_student_id_num(self, obj):
+        try:
+            return obj.student.id_number if obj.student else None
+        except Exception:
+            return None
+
+    def get_approved_by_name(self, obj):
+        try:
+            return obj.approved_by.full_name() if obj.approved_by else None
+        except Exception:
+            return None
 
     # ✅ NEW: Normalize dynamic target department (e.g. "Sport Officer" -> "sport_officer")
     def validate_target_department(self, value):
@@ -147,12 +171,25 @@ class StudentDocumentSerializer(serializers.ModelSerializer):
         read_only_fields = ['student', 'status', 'note', 'uploaded_at']
 
     def get_file_url(self, obj):
+        """
+        Safely build the file URL.
+        FieldFile has no __bool__, so we check obj.file.name directly
+        and wrap obj.file.url in try/except to avoid 500 on empty/corrupt rows.
+        """
         if not obj.file:
             return None
+        if not getattr(obj.file, 'name', ''):
+            return None
+
+        try:
+            url = obj.file.url
+        except Exception:
+            return None
+
         request = self.context.get('request')
         if request:
-            return request.build_absolute_uri(obj.file.url)
-        return obj.file.url
+            return request.build_absolute_uri(url)
+        return url
 
     def validate_title(self, value):
         v = (value or '').strip()
