@@ -10,4 +10,4 @@ psycopg2-binary==2.9.10
 gunicorn==22.0.0
 whitenoise==6.7.0
 requests
-google-genai
+google-genai>=2.3.0
