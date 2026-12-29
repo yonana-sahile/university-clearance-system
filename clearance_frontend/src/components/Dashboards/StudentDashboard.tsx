@@ -254,23 +254,24 @@ export default function StudentDashboard() {
   };
 
   const openExitPassModal = () => {
-    // Keep the saved office only if it exists in the workflow
-    const savedOffice = exitPassOfficeOptions.find(
-      (o) => o.value === normalizeRole(exitPass?.target_department)
-    )?.value;
-
-    exitPassForm.resetFields();
-    exitPassForm.setFieldsValue({
-      target_department: savedOffice,
-      items:
-        exitPass?.status === 'rejected' && Array.isArray(exitPass.items)
-          ? exitPass.items.map((i: any) => ({
-              item: i.item,
-              quantity: i.quantity,
-              description: i.description,
-            }))
-          : [{}],
-    });
+    if (exitPass && exitPass.status === 'rejected' && Array.isArray(exitPass.items)) {
+      exitPassForm.setFieldsValue({
+        target_department: normalizeRole(exitPass.target_department || defaultExitPassDept),
+        items: exitPass.items.map((i: any) => ({
+          item: i.item,
+          quantity: i.quantity,
+          description: i.description,
+        })),
+      });
+    } else {
+      exitPassForm.resetFields();
+      exitPassForm.setFieldsValue({
+        target_department: exitPass?.target_department
+          ? normalizeRole(exitPass.target_department)
+          : defaultExitPassDept,
+        items: [{}],
+      });
+    }
     setIsExitPassModalOpen(true);
   };
 
