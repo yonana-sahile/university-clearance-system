@@ -1,20 +1,20 @@
 import React, { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import {
-  Card, Table, Tag, Button, Input, Typography, message, Modal, Space, Alert
+  Card, Table, Tag, Button, Input, Typography, message, Modal, Space, Alert, Select
 } from 'antd';
 import {
   CheckOutlined, SearchOutlined, CheckCircleOutlined,
   FilePdfOutlined, EyeOutlined, CloseCircleOutlined, ClockCircleOutlined,
-  FileDoneOutlined
+  FileDoneOutlined, AuditOutlined, ExclamationCircleOutlined
 } from '@ant-design/icons';
 import { apiFetch, getSession } from '../../utils/api';
 import type { ClearanceForm } from '../../types';
 import StaffChecklistManager from '../Staff/StaffChecklistManager';
 
 const { Title, Text, Paragraph } = Typography;
+const { TextArea } = Input;
 
-// ✅ Normalizes any role string: "Sport Officer", "Sport_Officer" -> "sport_officer"
 const normalizeRole = (value: string) =>
   String(value || '')
     .trim()
@@ -32,7 +32,7 @@ export default function GenericStaffPage() {
   const [isConfirmModalOpen, setIsConfirmModalOpen] = useState(false);
   const [selectedForm, setSelectedForm] = useState<ClearanceForm | null>(null);
 
-  // ✅ Document verification queue state
+  // Document verification queue
   const [documents, setDocuments] = useState<any[]>([]);
   const [docsLoading, setDocsLoading] = useState(true);
   const [docActionLoading, setDocActionLoading] = useState<number | null>(null);
@@ -40,7 +40,7 @@ export default function GenericStaffPage() {
   const [selectedDoc, setSelectedDoc] = useState<any | null>(null);
   const [rejectNote, setRejectNote] = useState('');
 
-  // ✅ NEW: Property Exit Pass validation queue state (dynamic for any workflow role)
+  // Property Exit Pass queue
   const [exitPasses, setExitPasses] = useState<any[]>([]);
   const [exitPassLoading, setExitPassLoading] = useState(true);
   const [isPassModalOpen, setIsPassModalOpen] = useState(false);
@@ -48,16 +48,22 @@ export default function GenericStaffPage() {
   const [passNote, setPassNote] = useState('');
   const [validatingPassId, setValidatingPassId] = useState<number | null>(null);
 
-  // ✅ URL param fallback — supports /:staffRole, /:role, /:staffRoleName
+  // ✅ NEW: Dispute appeals queue
+  const [disputes, setDisputes] = useState<any[]>([]);
+  const [disputesLoading, setDisputesLoading] = useState(true);
+  const [isDisputeModalOpen, setIsDisputeModalOpen] = useState(false);
+  const [selectedDispute, setSelectedDispute] = useState<any | null>(null);
+  const [disputeNote, setDisputeNote] = useState('');
+  const [disputeAction, setDisputeAction] = useState<'grant' | 'reject' | 'hearing' | 'review'>('grant');
+  const [disputeActionLoading, setDisputeActionLoading] = useState<number | null>(null);
+
   const params = useParams();
   const user = getSession();
-
   const urlRole =
     (params.staffRole as string | undefined) ||
     (params.role as string | undefined) ||
     (params.staffRoleName as string | undefined) ||
     '';
-
   const role = normalizeRole(urlRole || user?.role || '');
   const roleLabel = role.replace(/_/g, ' ').toUpperCase() || 'STAFF';
 
@@ -66,6 +72,7 @@ export default function GenericStaffPage() {
     loadStaffChecklist();
     loadDocuments();
     loadExitPasses();
+    loadDisputes();
   }, []);
 
   const loadData = async () => {
@@ -87,7 +94,6 @@ export default function GenericStaffPage() {
     } catch (err) { console.error(err); }
   };
 
-  // ✅ Load documents targeted to this staff role
   const loadDocuments = async () => {
     setDocsLoading(true);
     try {
@@ -100,17 +106,28 @@ export default function GenericStaffPage() {
     }
   };
 
-  // ✅ NEW: Load Property Exit Passes targeted to this staff role
   const loadExitPasses = async () => {
     setExitPassLoading(true);
     try {
       const data = await apiFetch('dorm/exit-passes');
       setExitPasses(Array.isArray(data) ? data : []);
     } catch (err: any) {
-      // Students or roles with none will simply get empty/403
       console.error('Failed to load exit passes:', err);
     } finally {
       setExitPassLoading(false);
+    }
+  };
+
+  // ✅ NEW: Load disputes targeting this staff role
+  const loadDisputes = async () => {
+    setDisputesLoading(true);
+    try {
+      const data = await apiFetch('staff/disputes');
+      setDisputes(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      console.error('Failed to load disputes:', err);
+    } finally {
+      setDisputesLoading(false);
     }
   };
 
@@ -135,7 +152,6 @@ export default function GenericStaffPage() {
     }
   };
 
-  // ✅ Document verify
   const handleVerifyDocument = async (docId: number) => {
     setDocActionLoading(docId);
     try {
@@ -178,7 +194,6 @@ export default function GenericStaffPage() {
     }
   };
 
-  // ✅ NEW: Property Exit Pass actions
   const openPassModal = (pass: any) => {
     setSelectedPass(pass);
     setPassNote('');
@@ -187,12 +202,10 @@ export default function GenericStaffPage() {
 
   const handleValidatePass = async (action: 'approve' | 'reject') => {
     if (!selectedPass) return;
-
     if (action === 'reject' && !passNote.trim()) {
       message.warning('Please provide a rejection reason so the student can fix it.');
       return;
     }
-
     setValidatingPassId(selectedPass.id);
     try {
       await apiFetch(`dorm/exit-passes/${selectedPass.id}/validate`, {
@@ -210,6 +223,39 @@ export default function GenericStaffPage() {
       message.error(err.message || 'Validation failed');
     } finally {
       setValidatingPassId(null);
+    }
+  };
+
+  // ✅ NEW: Open dispute resolution modal
+  const openDisputeModal = (dispute: any) => {
+    setSelectedDispute(dispute);
+    setDisputeNote(dispute.resolution_note || '');
+    setDisputeAction('grant');
+    setIsDisputeModalOpen(true);
+  };
+
+  // ✅ NEW: Submit dispute action
+  const handleDisputeAction = async () => {
+    if (!selectedDispute) return;
+    if (disputeAction === 'reject' && !disputeNote.trim()) {
+      message.warning('Please provide a rejection reason.');
+      return;
+    }
+    setDisputeActionLoading(selectedDispute.id);
+    try {
+      await apiFetch(`staff/disputes/${selectedDispute.id}/action`, {
+        method: 'POST',
+        body: JSON.stringify({ action: disputeAction, note: disputeNote }),
+      });
+      message.success(`Dispute marked as ${disputeAction}. Student notified.`);
+      setIsDisputeModalOpen(false);
+      setSelectedDispute(null);
+      setDisputeNote('');
+      loadDisputes();
+    } catch (err: any) {
+      message.error(err.message || 'Failed to update dispute');
+    } finally {
+      setDisputeActionLoading(null);
     }
   };
 
@@ -314,12 +360,8 @@ export default function GenericStaffPage() {
       dataIndex: 'status',
       key: 'status',
       render: (status: string) => {
-        if (status === 'verified') {
-          return <Tag color="success" icon={<CheckCircleOutlined />}>Verified</Tag>;
-        }
-        if (status === 'rejected') {
-          return <Tag color="error" icon={<CloseCircleOutlined />}>Rejected</Tag>;
-        }
+        if (status === 'verified') return <Tag color="success" icon={<CheckCircleOutlined />}>Verified</Tag>;
+        if (status === 'rejected') return <Tag color="error" icon={<CloseCircleOutlined />}>Rejected</Tag>;
         return <Tag color="warning" icon={<ClockCircleOutlined />}>Pending Review</Tag>;
       },
     },
@@ -337,22 +379,14 @@ export default function GenericStaffPage() {
       render: (_: any, record: any) => (
         <Space size={8}>
           {record.file_url && (
-            <Button
-              size="small"
-              icon={<EyeOutlined />}
-              onClick={() => window.open(record.file_url, '_blank')}
-              style={{ borderRadius: 6 }}
-            >
+            <Button size="small" icon={<EyeOutlined />} onClick={() => window.open(record.file_url, '_blank')} style={{ borderRadius: 6 }}>
               Preview
             </Button>
           )}
-
           {record.status === 'pending' && (
             <>
               <Button
-                size="small"
-                type="primary"
-                icon={<CheckOutlined />}
+                size="small" type="primary" icon={<CheckOutlined />}
                 loading={docActionLoading === record.id}
                 onClick={() => handleVerifyDocument(record.id)}
                 style={{ background: '#10b981', border: 'none', borderRadius: 6 }}
@@ -360,9 +394,7 @@ export default function GenericStaffPage() {
                 Verify
               </Button>
               <Button
-                size="small"
-                danger
-                icon={<CloseCircleOutlined />}
+                size="small" danger icon={<CloseCircleOutlined />}
                 disabled={docActionLoading === record.id}
                 onClick={() => openRejectModal(record)}
                 style={{ borderRadius: 6 }}
@@ -376,7 +408,6 @@ export default function GenericStaffPage() {
     },
   ];
 
-  // ✅ NEW: Exit Pass table columns
   const exitPassColumns = [
     {
       title: 'Student',
@@ -399,26 +430,20 @@ export default function GenericStaffPage() {
     {
       title: 'Items Count',
       key: 'items',
-      render: (_: any, r: any) => (
-        <Tag color="gold">{r.items?.length ?? 0} Items</Tag>
-      ),
+      render: (_: any, r: any) => <Tag color="gold">{r.items?.length ?? 0} Items</Tag>,
     },
     {
       title: 'Status',
       dataIndex: 'status',
       key: 'status',
-      render: (st: string) => (
-        <Tag color="warning" icon={<ClockCircleOutlined />}>{(st || 'pending').toUpperCase()}</Tag>
-      ),
+      render: (st: string) => <Tag color="warning" icon={<ClockCircleOutlined />}>{(st || 'pending').toUpperCase()}</Tag>,
     },
     {
       title: 'Action',
       key: 'action',
       render: (_: any, r: any) => (
         <Button
-          type="primary"
-          size="small"
-          icon={<FileDoneOutlined />}
+          type="primary" size="small" icon={<FileDoneOutlined />}
           onClick={() => openPassModal(r)}
           style={{ background: '#10b981', border: 'none' }}
         >
@@ -428,14 +453,77 @@ export default function GenericStaffPage() {
     },
   ];
 
+  // ✅ NEW: Dispute columns
+  const disputeStatusLabel = (s: string) => {
+    if (s === 'granted') return 'Granted';
+    if (s === 'rejected') return 'Rejected';
+    if (s === 'hearing') return 'Hearing Scheduled';
+    return 'Under Review';
+  };
+
+  const disputeColumns = [
+    {
+      title: 'Ref',
+      dataIndex: 'ref',
+      key: 'ref',
+      render: (t: string) => <Text strong style={{ color: '#f59e0b', fontFamily: 'monospace' }}>{t}</Text>,
+    },
+    {
+      title: 'Target Office',
+      dataIndex: 'department',
+      key: 'department',
+      render: (d: string) => <Tag color="blue">{d || '—'}</Tag>,
+    },
+    {
+      title: 'Category',
+      dataIndex: 'category',
+      key: 'category',
+      render: (c: string) => <Text style={{ fontSize: 12 }}>{c}</Text>,
+    },
+    {
+      title: 'Reason (excerpt)',
+      dataIndex: 'reason',
+      key: 'reason',
+      render: (r: string) => (
+        <Text style={{ fontSize: 12 }} ellipsis={{ tooltip: r }}>
+          {(r || '').slice(0, 60)}{(r || '').length > 60 ? '…' : ''}
+        </Text>
+      ),
+    },
+    {
+      title: 'Status',
+      dataIndex: 'status',
+      key: 'status',
+      render: (s: string) => {
+        const color = s === 'granted' ? 'success'
+          : s === 'rejected' ? 'error'
+          : s === 'hearing' ? 'processing' : 'warning';
+        return <Tag color={color} style={{ borderRadius: 12, fontWeight: 600 }}>{disputeStatusLabel(s)}</Tag>;
+      },
+    },
+    {
+      title: 'Action',
+      key: 'action',
+      render: (_: any, r: any) => (
+        <Button
+          type="primary" size="small" icon={<AuditOutlined />}
+          onClick={() => openDisputeModal(r)}
+          style={{ background: '#f59e0b', border: 'none' }}
+        >
+          Review
+        </Button>
+      ),
+    },
+  ];
+
   return (
     <div style={{ maxWidth: 1150, margin: '0 auto', padding: '32px 16px' }}>
       <Title level={2} style={{ fontWeight: 800 }}>{roleLabel} Clearance Portal</Title>
       <Text type="secondary" style={{ display: 'block', marginBottom: 20 }}>
-        Verify student clearance forms, uploaded receipts/documents, property exit passes, and pre-clearance declarations.
+        Verify student clearance forms, uploaded receipts/documents, property exit passes, dispute appeals, and pre-clearance declarations.
       </Text>
 
-      {/* 1. CLEARANCE FORMS TABLE */}
+      {/* 1. CLEARANCE FORMS */}
       <Card style={{ borderRadius: 16, marginBottom: 24 }}>
         <Title level={4} style={{ marginTop: 0 }}>Clearance Forms Waiting for Approval</Title>
         <Input
@@ -445,16 +533,31 @@ export default function GenericStaffPage() {
           onChange={e => setSearch(e.target.value)}
           style={{ marginBottom: 16, maxWidth: 400, borderRadius: 10 }}
         />
+        <Table columns={columns} dataSource={filtered} rowKey="id" loading={loading} pagination={{ pageSize: 8 }} />
+      </Card>
+
+      {/* 2. ✅ NEW: DISPUTE APPEALS QUEUE */}
+      <Card style={{ borderRadius: 16, marginBottom: 24 }}>
+        <Title level={4} style={{ marginTop: 0 }}>
+          <AuditOutlined style={{ color: '#f59e0b', marginRight: 8 }} />
+          Dispute Appeals Queue
+        </Title>
+        <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
+          {role === 'admin' || role === 'studentaffairs'
+            ? 'All disputes from students (you have oversight access).'
+            : `Disputes targeting ${roleLabel}. Review evidence and either grant, reject, or schedule a hearing.`}
+        </Text>
         <Table
-          columns={columns}
-          dataSource={filtered}
+          columns={disputeColumns}
+          dataSource={disputes}
           rowKey="id"
-          loading={loading}
-          pagination={{ pageSize: 8 }}
+          loading={disputesLoading}
+          pagination={{ pageSize: 6 }}
+          locale={{ emptyText: `No dispute appeals for ${roleLabel}.` }}
         />
       </Card>
 
-      {/* 2. ✅ NEW: PROPERTY EXIT PASS VALIDATION QUEUE */}
+      {/* 3. EXIT PASSES */}
       <Card style={{ borderRadius: 16, marginBottom: 24 }}>
         <Title level={4} style={{ marginTop: 0 }}>Pending Property Exit Passes</Title>
         <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
@@ -470,7 +573,7 @@ export default function GenericStaffPage() {
         />
       </Card>
 
-      {/* 3. STUDENT DOCUMENT LOCKER QUEUE */}
+      {/* 4. STUDENT DOCUMENTS */}
       <Card style={{ borderRadius: 16, marginBottom: 24 }}>
         <Title level={4} style={{ marginTop: 0 }}>Uploaded Student Documents / Receipts</Title>
         <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
@@ -486,7 +589,7 @@ export default function GenericStaffPage() {
         />
       </Card>
 
-      {/* 4. CHECKLIST MANAGER */}
+      {/* 5. CHECKLIST MANAGER */}
       <StaffChecklistManager />
 
       {/* APPROVE CLEARANCE MODAL */}
@@ -506,24 +609,14 @@ export default function GenericStaffPage() {
       <Modal
         title={<Space><CloseCircleOutlined style={{ color: '#ef4444' }} /><span>Reject Uploaded Document</span></Space>}
         open={isRejectModalOpen}
-        onCancel={() => {
-          setIsRejectModalOpen(false);
-          setSelectedDoc(null);
-          setRejectNote('');
-        }}
+        onCancel={() => { setIsRejectModalOpen(false); setSelectedDoc(null); setRejectNote(''); }}
         onOk={handleRejectDocument}
         okText="Confirm Rejection"
-        okButtonProps={{
-          danger: true,
-          loading: docActionLoading === selectedDoc?.id,
-        }}
+        okButtonProps={{ danger: true, loading: docActionLoading === selectedDoc?.id }}
       >
-        <Paragraph>
-          Rejecting document: <strong>{selectedDoc?.title}</strong>
-        </Paragraph>
+        <Paragraph>Rejecting document: <strong>{selectedDoc?.title}</strong></Paragraph>
         <Alert
-          type="warning"
-          showIcon
+          type="warning" showIcon
           title="Student Notification"
           description="The student will receive a notification with your rejection note and can re-upload a corrected file."
           style={{ marginBottom: 12, borderRadius: 8 }}
@@ -536,15 +629,11 @@ export default function GenericStaffPage() {
         />
       </Modal>
 
-      {/* ✅ NEW: PROPERTY EXIT PASS VALIDATION MODAL */}
+      {/* EXIT PASS VALIDATION MODAL */}
       <Modal
         title={<Space><FileDoneOutlined style={{ color: '#f59e0b' }} /><span>Property Exit Pass Validation</span></Space>}
         open={isPassModalOpen}
-        onCancel={() => {
-          setIsPassModalOpen(false);
-          setPassNote('');
-          setSelectedPass(null);
-        }}
+        onCancel={() => { setIsPassModalOpen(false); setPassNote(''); setSelectedPass(null); }}
         footer={null}
         width={620}
       >
@@ -553,22 +642,15 @@ export default function GenericStaffPage() {
             <Paragraph type="secondary">
               Verify that the student is carrying exactly the declared items. Reject with a reason if any item is missing or suspicious.
             </Paragraph>
-
             <div style={{ marginBottom: 12 }}>
               <Text strong>Student: </Text>{selectedPass.student_name} ({selectedPass.student_id_num})
               <br />
               <Text strong>Target Office: </Text>
               <Tag color="blue">{(selectedPass.target_department || 'dormitory').replace(/_/g, ' ').toUpperCase()}</Tag>
             </div>
-
             <ul style={{
-              background: '#f8fafc',
-              padding: '16px 32px',
-              borderRadius: 8,
-              border: '1px solid #e2e8f0',
-              maxHeight: 260,
-              overflowY: 'auto',
-              marginBottom: 16,
+              background: '#f8fafc', padding: '16px 32px', borderRadius: 8,
+              border: '1px solid #e2e8f0', maxHeight: 260, overflowY: 'auto', marginBottom: 16,
             }}>
               {(selectedPass.items || []).map((itm: any, idx: number) => (
                 <li key={idx} style={{ marginBottom: 8 }}>
@@ -576,37 +658,98 @@ export default function GenericStaffPage() {
                 </li>
               ))}
             </ul>
-
-            <Text strong>
-              Validation Note / Rejection Reason{' '}
-              <span style={{ color: 'red' }}>* required for rejection</span>:
-            </Text>
+            <Text strong>Validation Note / Rejection Reason <span style={{ color: 'red' }}>* required for rejection</span>:</Text>
             <Input.TextArea
-              rows={3}
-              value={passNote}
+              rows={3} value={passNote}
               onChange={e => setPassNote(e.target.value)}
               placeholder="e.g. All items verified. OR 'Missing 1x Dell Laptop. Please update list.'"
+              style={{ marginTop: 6, borderRadius: 8 }}
+            />
+            <Space style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 20 }}>
+              <Button danger icon={<CloseCircleOutlined />} onClick={() => handleValidatePass('reject')}
+                loading={validatingPassId === selectedPass?.id} style={{ borderRadius: 8, fontWeight: 600 }}>
+                Reject List
+              </Button>
+              <Button type="primary" icon={<CheckCircleOutlined />} onClick={() => handleValidatePass('approve')}
+                loading={validatingPassId === selectedPass?.id}
+                style={{ background: '#10b981', border: 'none', borderRadius: 8, fontWeight: 600 }}>
+                Validate & Sign Exit Pass
+              </Button>
+            </Space>
+          </div>
+        )}
+      </Modal>
+
+      {/* ✅ NEW: DISPUTE RESOLUTION MODAL */}
+      <Modal
+        title={<Space><AuditOutlined style={{ color: '#f59e0b' }} /><span>Resolve Dispute Appeal</span></Space>}
+        open={isDisputeModalOpen}
+        onCancel={() => { setIsDisputeModalOpen(false); setSelectedDispute(null); setDisputeNote(''); }}
+        footer={null}
+        width={620}
+      >
+        {selectedDispute && (
+          <div>
+            <Alert
+              type="info" showIcon icon={<ExclamationCircleOutlined />}
+              message={`Dispute ${selectedDispute.ref} — ${selectedDispute.category}`}
+              description={`Target office: ${selectedDispute.department}`}
+              style={{ marginBottom: 16, borderRadius: 8 }}
+            />
+
+            <Card size="small" style={{ background: '#f8fafc', marginBottom: 16 }}>
+              <Text strong style={{ display: 'block', fontSize: 12, color: '#64748b' }}>
+                STUDENT STATEMENT
+              </Text>
+              <Paragraph style={{ margin: '6px 0', fontSize: 13 }}>
+                {selectedDispute.reason}
+              </Paragraph>
+              {selectedDispute.evidence && (
+                <div style={{ fontSize: 12, color: '#334155' }}>
+                  <strong>Evidence:</strong> {selectedDispute.evidence}
+                </div>
+              )}
+            </Card>
+
+            <Text strong>Decision</Text>
+            <Select
+              value={disputeAction}
+              onChange={(v) => setDisputeAction(v)}
+              style={{ width: '100%', marginTop: 6, marginBottom: 12 }}
+              size="large"
+              options={[
+                { value: 'grant', label: '✅ Grant — Resolve in student\'s favor' },
+                { value: 'reject', label: '❌ Reject — Uphold the hold' },
+                { value: 'hearing', label: '📅 Schedule Hearing — Committee review needed' },
+                { value: 'review', label: '🔄 Keep Under Review — More investigation' },
+              ]}
+            />
+
+            <Text strong>
+              Resolution Note{' '}
+              {disputeAction === 'reject' && <span style={{ color: 'red' }}>* required</span>}
+            </Text>
+            <TextArea
+              rows={3} value={disputeNote}
+              onChange={e => setDisputeNote(e.target.value)}
+              placeholder="Explain the decision for the student (and audit trail)..."
               style={{ marginTop: 6, borderRadius: 8 }}
             />
 
             <Space style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 20 }}>
               <Button
-                danger
-                icon={<CloseCircleOutlined />}
-                onClick={() => handleValidatePass('reject')}
-                loading={validatingPassId === selectedPass?.id}
-                style={{ borderRadius: 8, fontWeight: 600 }}
+                onClick={() => { setIsDisputeModalOpen(false); setSelectedDispute(null); setDisputeNote(''); }}
+                style={{ borderRadius: 8 }}
               >
-                Reject List
+                Cancel
               </Button>
               <Button
                 type="primary"
-                icon={<CheckCircleOutlined />}
-                onClick={() => handleValidatePass('approve')}
-                loading={validatingPassId === selectedPass?.id}
-                style={{ background: '#10b981', border: 'none', borderRadius: 8, fontWeight: 600 }}
+                onClick={handleDisputeAction}
+                loading={disputeActionLoading === selectedDispute.id}
+                style={{ background: '#f59e0b', border: 'none', borderRadius: 8, fontWeight: 700 }}
               >
-                Validate & Sign Exit Pass
+                Submit Decision
               </Button>
             </Space>
           </div>
