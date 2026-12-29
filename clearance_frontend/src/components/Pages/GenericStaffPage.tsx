@@ -1,12 +1,13 @@
 import React, { useState, useEffect } from 'react';
 import { useParams } from 'react-router-dom';
 import {
-  Card, Table, Tag, Button, Input, Typography, message, Modal, Space, Alert, Select
+  Card, Table, Tag, Button, Input, Typography, message, Modal, Space, Alert, Select, Row, Col
 } from 'antd';
 import {
   CheckOutlined, SearchOutlined, CheckCircleOutlined,
   FilePdfOutlined, EyeOutlined, CloseCircleOutlined, ClockCircleOutlined,
-  FileDoneOutlined, AuditOutlined, ExclamationCircleOutlined
+  FileDoneOutlined, AuditOutlined, ExclamationCircleOutlined,
+  DollarOutlined
 } from '@ant-design/icons';
 import { apiFetch, getSession } from '../../utils/api';
 import type { ClearanceForm } from '../../types';
@@ -48,7 +49,7 @@ export default function GenericStaffPage() {
   const [passNote, setPassNote] = useState('');
   const [validatingPassId, setValidatingPassId] = useState<number | null>(null);
 
-  // ✅ NEW: Dispute appeals queue
+  // Dispute appeals queue
   const [disputes, setDisputes] = useState<any[]>([]);
   const [disputesLoading, setDisputesLoading] = useState(true);
   const [isDisputeModalOpen, setIsDisputeModalOpen] = useState(false);
@@ -56,6 +57,14 @@ export default function GenericStaffPage() {
   const [disputeNote, setDisputeNote] = useState('');
   const [disputeAction, setDisputeAction] = useState<'grant' | 'reject' | 'hearing' | 'review'>('grant');
   const [disputeActionLoading, setDisputeActionLoading] = useState<number | null>(null);
+
+  // ✅ NEW: Payment verification queue
+  const [payments, setPayments] = useState<any[]>([]);
+  const [paymentsLoading, setPaymentsLoading] = useState(true);
+  const [isPayModalOpen, setIsPayModalOpen] = useState(false);
+  const [selectedPay, setSelectedPay] = useState<any | null>(null);
+  const [payNote, setPayNote] = useState('');
+  const [payActionLoading, setPayActionLoading] = useState<number | null>(null);
 
   const params = useParams();
   const user = getSession();
@@ -73,6 +82,7 @@ export default function GenericStaffPage() {
     loadDocuments();
     loadExitPasses();
     loadDisputes();
+    loadPayments();
   }, []);
 
   const loadData = async () => {
@@ -118,7 +128,6 @@ export default function GenericStaffPage() {
     }
   };
 
-  // ✅ NEW: Load disputes targeting this staff role
   const loadDisputes = async () => {
     setDisputesLoading(true);
     try {
@@ -128,6 +137,19 @@ export default function GenericStaffPage() {
       console.error('Failed to load disputes:', err);
     } finally {
       setDisputesLoading(false);
+    }
+  };
+
+  // ✅ NEW: Load payment verification queue
+  const loadPayments = async () => {
+    setPaymentsLoading(true);
+    try {
+      const data = await apiFetch('payment/pending');
+      setPayments(Array.isArray(data) ? data : []);
+    } catch (err: any) {
+      console.error('Failed to load payments:', err);
+    } finally {
+      setPaymentsLoading(false);
     }
   };
 
@@ -226,7 +248,6 @@ export default function GenericStaffPage() {
     }
   };
 
-  // ✅ NEW: Open dispute resolution modal
   const openDisputeModal = (dispute: any) => {
     setSelectedDispute(dispute);
     setDisputeNote(dispute.resolution_note || '');
@@ -234,7 +255,6 @@ export default function GenericStaffPage() {
     setIsDisputeModalOpen(true);
   };
 
-  // ✅ NEW: Submit dispute action
   const handleDisputeAction = async () => {
     if (!selectedDispute) return;
     if (disputeAction === 'reject' && !disputeNote.trim()) {
@@ -256,6 +276,39 @@ export default function GenericStaffPage() {
       message.error(err.message || 'Failed to update dispute');
     } finally {
       setDisputeActionLoading(null);
+    }
+  };
+
+  // ✅ NEW: Payment review handlers
+  const openPayModal = (pay: any) => {
+    setSelectedPay(pay);
+    setPayNote('');
+    setIsPayModalOpen(true);
+  };
+
+  const handlePayAction = async (action: 'approve' | 'reject') => {
+    if (!selectedPay) return;
+    if (action === 'reject' && !payNote.trim()) {
+      message.warning('Please provide a rejection reason.');
+      return;
+    }
+    setPayActionLoading(selectedPay.id);
+    try {
+      await apiFetch(`payment/verify/${selectedPay.id}`, {
+        method: 'POST',
+        body: JSON.stringify({ action, reason: payNote }),
+      });
+      message.success(
+        `Payment ${action === 'approve' ? 'verified' : 'rejected'} successfully. Student notified.`
+      );
+      setIsPayModalOpen(false);
+      setSelectedPay(null);
+      setPayNote('');
+      loadPayments();
+    } catch (err: any) {
+      message.error(err.message || 'Failed to update payment');
+    } finally {
+      setPayActionLoading(null);
     }
   };
 
@@ -453,7 +506,6 @@ export default function GenericStaffPage() {
     },
   ];
 
-  // ✅ NEW: Dispute columns
   const disputeStatusLabel = (s: string) => {
     if (s === 'granted') return 'Granted';
     if (s === 'rejected') return 'Rejected';
@@ -516,11 +568,80 @@ export default function GenericStaffPage() {
     },
   ];
 
+  // ✅ NEW: Payment columns
+  const payColumns = [
+    {
+      title: 'Student',
+      key: 'student',
+      render: (_: any, r: any) => (
+        <div>
+          <Text strong>{r.student_name || 'Student'}</Text>
+          <div style={{ fontSize: 11, color: '#64748b' }}>ID: {r.student_number || '---'}</div>
+        </div>
+      ),
+    },
+    {
+      title: 'Office',
+      dataIndex: 'department_type',
+      key: 'department_type',
+      render: (d: string) => <Tag color="blue">{(d || '').replace(/_/g, ' ').toUpperCase()}</Tag>,
+    },
+    {
+      title: 'Amount',
+      dataIndex: 'amount',
+      key: 'amount',
+      render: (a: any) => <Text strong style={{ color: '#059669' }}>{a} ETB</Text>,
+    },
+    {
+      title: 'Method',
+      dataIndex: 'payment_method_name',
+      key: 'payment_method_name',
+      render: (m: string) => <Text style={{ fontSize: 12 }}>{m || '—'}</Text>,
+    },
+    {
+      title: 'Txn ID',
+      dataIndex: 'transaction_id',
+      key: 'transaction_id',
+      render: (t: string) => <Text style={{ fontFamily: 'monospace', fontSize: 11 }}>{t}</Text>,
+    },
+    {
+      title: 'Date',
+      dataIndex: 'created_at',
+      key: 'created_at',
+      render: (d: string) => <Text style={{ fontSize: 12 }}>{d ? new Date(d).toLocaleDateString() : '—'}</Text>,
+    },
+    {
+      title: 'Action',
+      key: 'action',
+      render: (_: any, r: any) => (
+        <Space size={6}>
+          {(r.receipt_url || r.receipt) && (
+            <Button
+              size="small"
+              icon={<EyeOutlined />}
+              onClick={() => window.open(r.receipt_url || r.receipt, '_blank')}
+              style={{ borderRadius: 6 }}
+            >
+              Receipt
+            </Button>
+          )}
+          <Button
+            size="small" type="primary" icon={<CheckOutlined />}
+            onClick={() => openPayModal(r)}
+            style={{ background: '#10b981', border: 'none', borderRadius: 6 }}
+          >
+            Review
+          </Button>
+        </Space>
+      ),
+    },
+  ];
+
   return (
     <div style={{ maxWidth: 1150, margin: '0 auto', padding: '32px 16px' }}>
       <Title level={2} style={{ fontWeight: 800 }}>{roleLabel} Clearance Portal</Title>
       <Text type="secondary" style={{ display: 'block', marginBottom: 20 }}>
-        Verify student clearance forms, uploaded receipts/documents, property exit passes, dispute appeals, and pre-clearance declarations.
+        Verify student clearance forms, uploaded receipts/documents, property exit passes, dispute appeals, payments, and pre-clearance declarations.
       </Text>
 
       {/* 1. CLEARANCE FORMS */}
@@ -536,7 +657,7 @@ export default function GenericStaffPage() {
         <Table columns={columns} dataSource={filtered} rowKey="id" loading={loading} pagination={{ pageSize: 8 }} />
       </Card>
 
-      {/* 2. ✅ NEW: DISPUTE APPEALS QUEUE */}
+      {/* 2. DISPUTES */}
       <Card style={{ borderRadius: 16, marginBottom: 24 }}>
         <Title level={4} style={{ marginTop: 0 }}>
           <AuditOutlined style={{ color: '#f59e0b', marginRight: 8 }} />
@@ -557,7 +678,26 @@ export default function GenericStaffPage() {
         />
       </Card>
 
-      {/* 3. EXIT PASSES */}
+      {/* 3. ✅ NEW: PAYMENTS */}
+      <Card style={{ borderRadius: 16, marginBottom: 24 }}>
+        <Title level={4} style={{ marginTop: 0 }}>
+          <DollarOutlined style={{ color: '#059669', marginRight: 8 }} />
+          Payment Verification Queue
+        </Title>
+        <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
+          Payments submitted by students targeting <strong>{roleLabel}</strong>. Verify receipts and approve or reject.
+        </Text>
+        <Table
+          columns={payColumns}
+          dataSource={payments}
+          rowKey="id"
+          loading={paymentsLoading}
+          pagination={{ pageSize: 6 }}
+          locale={{ emptyText: `No pending payments for ${roleLabel}.` }}
+        />
+      </Card>
+
+      {/* 4. EXIT PASSES */}
       <Card style={{ borderRadius: 16, marginBottom: 24 }}>
         <Title level={4} style={{ marginTop: 0 }}>Pending Property Exit Passes</Title>
         <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
@@ -573,7 +713,7 @@ export default function GenericStaffPage() {
         />
       </Card>
 
-      {/* 4. STUDENT DOCUMENTS */}
+      {/* 5. STUDENT DOCUMENTS */}
       <Card style={{ borderRadius: 16, marginBottom: 24 }}>
         <Title level={4} style={{ marginTop: 0 }}>Uploaded Student Documents / Receipts</Title>
         <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
@@ -589,7 +729,7 @@ export default function GenericStaffPage() {
         />
       </Card>
 
-      {/* 5. CHECKLIST MANAGER */}
+      {/* 6. CHECKLIST MANAGER */}
       <StaffChecklistManager />
 
       {/* APPROVE CLEARANCE MODAL */}
@@ -680,7 +820,7 @@ export default function GenericStaffPage() {
         )}
       </Modal>
 
-      {/* ✅ NEW: DISPUTE RESOLUTION MODAL */}
+      {/* DISPUTE RESOLUTION MODAL */}
       <Modal
         title={<Space><AuditOutlined style={{ color: '#f59e0b' }} /><span>Resolve Dispute Appeal</span></Space>}
         open={isDisputeModalOpen}
@@ -750,6 +890,95 @@ export default function GenericStaffPage() {
                 style={{ background: '#f59e0b', border: 'none', borderRadius: 8, fontWeight: 700 }}
               >
                 Submit Decision
+              </Button>
+            </Space>
+          </div>
+        )}
+      </Modal>
+
+      {/* ✅ NEW: PAYMENT REVIEW MODAL */}
+      <Modal
+        title={<Space><DollarOutlined style={{ color: '#059669' }} /><span>Review Payment</span></Space>}
+        open={isPayModalOpen}
+        onCancel={() => { setIsPayModalOpen(false); setSelectedPay(null); setPayNote(''); }}
+        footer={null}
+        width={620}
+      >
+        {selectedPay && (
+          <div>
+            <Card size="small" style={{ background: '#f8fafc', marginBottom: 16 }}>
+              <Row gutter={[12, 12]}>
+                <Col span={12}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>Student</Text>
+                  <div><Text strong>{selectedPay.student_name}</Text></div>
+                  <div style={{ fontSize: 11, color: '#64748b' }}>ID: {selectedPay.student_number}</div>
+                </Col>
+                <Col span={12}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>Amount</Text>
+                  <div><Text strong style={{ color: '#059669' }}>{selectedPay.amount} ETB</Text></div>
+                </Col>
+                <Col span={12}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>Office</Text>
+                  <div>
+                    <Tag color="blue">{(selectedPay.department_type || '').replace(/_/g, ' ').toUpperCase()}</Tag>
+                  </div>
+                </Col>
+                <Col span={12}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>Method</Text>
+                  <div><Text>{selectedPay.payment_method_name || '—'}</Text></div>
+                </Col>
+                <Col span={12}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>Txn ID</Text>
+                  <div><Text strong style={{ fontFamily: 'monospace', fontSize: 12 }}>{selectedPay.transaction_id}</Text></div>
+                </Col>
+                <Col span={12}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>Date</Text>
+                  <div><Text>{selectedPay.payment_date}</Text></div>
+                </Col>
+                <Col span={24}>
+                  <Text type="secondary" style={{ fontSize: 12 }}>Note</Text>
+                  <div><Text>{selectedPay.note || '—'}</Text></div>
+                </Col>
+              </Row>
+            </Card>
+
+            {(selectedPay.receipt_url || selectedPay.receipt) && (
+              <div style={{ marginBottom: 16 }}>
+                <Button
+                  icon={<EyeOutlined />}
+                  onClick={() => window.open(selectedPay.receipt_url || selectedPay.receipt, '_blank')}
+                  style={{ borderRadius: 8 }}
+                >
+                  View Uploaded Receipt
+                </Button>
+              </div>
+            )}
+
+            <Text strong>Rejection Reason (required for rejection)</Text>
+            <Input.TextArea
+              rows={3}
+              value={payNote}
+              onChange={e => setPayNote(e.target.value)}
+              placeholder="e.g. Receipt unclear. Amount mismatch."
+              style={{ marginTop: 6, borderRadius: 8 }}
+            />
+
+            <Space style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 20 }}>
+              <Button
+                danger icon={<CloseCircleOutlined />}
+                onClick={() => handlePayAction('reject')}
+                loading={payActionLoading === selectedPay.id}
+                style={{ borderRadius: 8 }}
+              >
+                Reject Payment
+              </Button>
+              <Button
+                type="primary" icon={<CheckCircleOutlined />}
+                onClick={() => handlePayAction('approve')}
+                loading={payActionLoading === selectedPay.id}
+                style={{ background: '#10b981', border: 'none', borderRadius: 8 }}
+              >
+                Verify Payment
               </Button>
             </Space>
           </div>
