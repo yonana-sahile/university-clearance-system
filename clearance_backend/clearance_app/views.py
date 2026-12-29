@@ -617,6 +617,22 @@ def public_track(request):
 
 
 # ============================================================
+# ✅ NEW: PUBLIC OFFICE DIRECTORY (works without login)
+# ============================================================
+
+@api_view(['GET'])
+@permission_classes([AllowAny])
+def public_offices(request):
+    """
+    Public Office Directory — active workflow steps with office info.
+    Used by Home page, Header, Footer (logged-out) and StudentDashboard.
+    Returns the same WorkflowStepSerializer shape as student_dashboard.
+    """
+    steps = WorkflowStep.objects.filter(is_active=True).order_by('order', 'id')
+    return Response(WorkflowStepSerializer(steps, many=True).data)
+
+
+# ============================================================
 # DYNAMIC PRE-CLEARANCE CHECKLIST ENDPOINTS
 # ============================================================
 
