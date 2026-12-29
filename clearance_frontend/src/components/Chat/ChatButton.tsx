@@ -1,31 +1,41 @@
 import React, { useState } from 'react';
+import { useLocation } from 'react-router-dom';
 import { Button, Popover, Badge, Tabs } from 'antd';
 import { MessageOutlined, RobotOutlined, UserOutlined } from '@ant-design/icons';
 import ChatRooms from './ChatRooms';
 import ChatSystem from './ChatSystem';
 import AIChatAssistant from './AIChatAssistant';
+import { getSession } from '../../utils/api';
 import type { ChatRoom } from '../../types';
+
+// Public pages where only AI Assistant should appear in floating chat
+const PUBLIC_PATHS = ['/', '/about', '/intro-slides', '/verify-certificate', '/login', '/register', '/forgot-password', '/verify-otp', '/reset-password', '/auth', '/admin-login'];
 
 export default function ChatButton() {
   const [open, setOpen] = useState(false);
   const [selectedRoom, setSelectedRoom] = useState<ChatRoom | null>(null);
+  const location = useLocation();
+  const user = getSession();
 
-  const content = (
-    <div style={{ width: 380, height: 540 }}>
-      <Tabs
-        defaultActiveKey="ai"
-        style={{ height: '100%' }}
-        items={[
-          {
-            key: 'ai',
-            label: (
-              <span>
-                <RobotOutlined style={{ marginRight: 6, color: '#2563eb' }} />
-                AI Assistant
-              </span>
-            ),
-            children: <AIChatAssistant />,
-          },
+  const path = location.pathname || '/';
+  const isPublicPage = PUBLIC_PATHS.some(
+    (p) => path === p || (p !== '/' && path.startsWith(p + '/'))
+  );
+  const showStaffSupport = !!user && !isPublicPage;
+
+  const tabs = [
+    {
+      key: 'ai',
+      label: (
+        <span>
+          <RobotOutlined style={{ marginRight: 6, color: '#2563eb' }} />
+          AI Assistant
+        </span>
+      ),
+      children: <AIChatAssistant />,
+    },
+    ...(showStaffSupport
+      ? [
           {
             key: 'staff',
             label: (
@@ -50,7 +60,16 @@ export default function ChatButton() {
               <ChatRooms onSelectRoom={(room) => setSelectedRoom(room)} />
             ),
           },
-        ]}
+        ]
+      : []),
+  ];
+
+  const content = (
+    <div style={{ width: 380, height: 540 }}>
+      <Tabs
+        defaultActiveKey="ai"
+        style={{ height: '100%' }}
+        items={tabs}
       />
     </div>
   );
@@ -63,7 +82,6 @@ export default function ChatButton() {
       onOpenChange={setOpen}
       placement="topRight"
     >
-      {/* ✅ Fixed wrapper is the Popover anchor (not the fixed Button itself) */}
       <div
         style={{
           position: 'fixed',
@@ -73,7 +91,7 @@ export default function ChatButton() {
           display: 'inline-block',
         }}
       >
-        <Badge count={1} offset={[-4, 4]}>
+        <Badge count={showStaffSupport ? 1 : 0} offset={[-4, 4]}>
           <Button
             type="primary"
             shape="circle"
