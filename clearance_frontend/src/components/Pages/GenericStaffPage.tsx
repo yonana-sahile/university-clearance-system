@@ -7,11 +7,13 @@ import {
   CheckOutlined, SearchOutlined, CheckCircleOutlined,
   FilePdfOutlined, EyeOutlined, CloseCircleOutlined, ClockCircleOutlined,
   FileDoneOutlined, AuditOutlined, ExclamationCircleOutlined,
-  DollarOutlined
+  DollarOutlined, MessageOutlined
 } from '@ant-design/icons';
 import { apiFetch, getSession } from '../../utils/api';
 import type { ClearanceForm } from '../../types';
 import StaffChecklistManager from '../Staff/StaffChecklistManager';
+import ChatRooms from '../Chat/ChatRooms';
+import ChatSystem from '../Chat/ChatSystem';
 
 const { Title, Text, Paragraph } = Typography;
 const { TextArea } = Input;
@@ -58,13 +60,16 @@ export default function GenericStaffPage() {
   const [disputeAction, setDisputeAction] = useState<'grant' | 'reject' | 'hearing' | 'review'>('grant');
   const [disputeActionLoading, setDisputeActionLoading] = useState<number | null>(null);
 
-  // ✅ NEW: Payment verification queue
+  // Payment verification queue
   const [payments, setPayments] = useState<any[]>([]);
   const [paymentsLoading, setPaymentsLoading] = useState(true);
   const [isPayModalOpen, setIsPayModalOpen] = useState(false);
   const [selectedPay, setSelectedPay] = useState<any | null>(null);
   const [payNote, setPayNote] = useState('');
   const [payActionLoading, setPayActionLoading] = useState<number | null>(null);
+
+  // ✅ NEW: Support chat
+  const [selectedStaffChatRoom, setSelectedStaffChatRoom] = useState<any | null>(null);
 
   const params = useParams();
   const user = getSession();
@@ -140,7 +145,6 @@ export default function GenericStaffPage() {
     }
   };
 
-  // ✅ NEW: Load payment verification queue
   const loadPayments = async () => {
     setPaymentsLoading(true);
     try {
@@ -279,7 +283,6 @@ export default function GenericStaffPage() {
     }
   };
 
-  // ✅ NEW: Payment review handlers
   const openPayModal = (pay: any) => {
     setSelectedPay(pay);
     setPayNote('');
@@ -568,7 +571,6 @@ export default function GenericStaffPage() {
     },
   ];
 
-  // ✅ NEW: Payment columns
   const payColumns = [
     {
       title: 'Student',
@@ -641,7 +643,7 @@ export default function GenericStaffPage() {
     <div style={{ maxWidth: 1150, margin: '0 auto', padding: '32px 16px' }}>
       <Title level={2} style={{ fontWeight: 800 }}>{roleLabel} Clearance Portal</Title>
       <Text type="secondary" style={{ display: 'block', marginBottom: 20 }}>
-        Verify student clearance forms, uploaded receipts/documents, property exit passes, dispute appeals, payments, and pre-clearance declarations.
+        Verify student clearance forms, uploaded receipts/documents, property exit passes, dispute appeals, payments, and support chat.
       </Text>
 
       {/* 1. CLEARANCE FORMS */}
@@ -678,7 +680,7 @@ export default function GenericStaffPage() {
         />
       </Card>
 
-      {/* 3. ✅ NEW: PAYMENTS */}
+      {/* 3. PAYMENTS */}
       <Card style={{ borderRadius: 16, marginBottom: 24 }}>
         <Title level={4} style={{ marginTop: 0 }}>
           <DollarOutlined style={{ color: '#059669', marginRight: 8 }} />
@@ -729,7 +731,50 @@ export default function GenericStaffPage() {
         />
       </Card>
 
-      {/* 6. CHECKLIST MANAGER */}
+      {/* ✅ 6. NEW: SUPPORT CHAT */}
+      <Card style={{ borderRadius: 16, marginBottom: 24 }}>
+        <Title level={4} style={{ marginTop: 0 }}>
+          <MessageOutlined style={{ color: '#06b6d4', marginRight: 8 }} />
+          Support Chat — Student Conversations
+        </Title>
+        <Text type="secondary" style={{ display: 'block', marginBottom: 16 }}>
+          Chat with students targeting <strong>{roleLabel}</strong>. Select a conversation on the left to view messages and reply.
+        </Text>
+        <Row gutter={[16, 16]}>
+          <Col xs={24} lg={9}>
+            <ChatRooms
+              onSelectRoom={(room) => setSelectedStaffChatRoom(room)}
+              selectedRoomId={selectedStaffChatRoom?.id}
+            />
+          </Col>
+          <Col xs={24} lg={15}>
+            {selectedStaffChatRoom ? (
+              <ChatSystem room={selectedStaffChatRoom} />
+            ) : (
+              <Card
+                style={{
+                  textAlign: 'center',
+                  padding: 60,
+                  borderRadius: 16,
+                  border: '1px solid #e2e8f0',
+                  minHeight: 480,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                }}
+              >
+                <div>
+                  <MessageOutlined style={{ fontSize: 48, color: '#94a3b8', marginBottom: 16 }} />
+                  <Title level={4}>Select a Student Conversation</Title>
+                  <Text type="secondary">Pick a chat on the left to view messages and reply.</Text>
+                </div>
+              </Card>
+            )}
+          </Col>
+        </Row>
+      </Card>
+
+      {/* 7. CHECKLIST MANAGER */}
       <StaffChecklistManager />
 
       {/* APPROVE CLEARANCE MODAL */}
@@ -896,7 +941,7 @@ export default function GenericStaffPage() {
         )}
       </Modal>
 
-      {/* ✅ NEW: PAYMENT REVIEW MODAL */}
+      {/* PAYMENT REVIEW MODAL */}
       <Modal
         title={<Space><DollarOutlined style={{ color: '#059669' }} /><span>Review Payment</span></Space>}
         open={isPayModalOpen}
