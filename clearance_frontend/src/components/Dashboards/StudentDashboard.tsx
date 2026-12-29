@@ -237,26 +237,77 @@ export default function StudentDashboard() {
       .filter(Boolean) as { label: string; value: string }[];
 
     if (opts.length > 0) return opts;
-    return [{ label: 'Dormitory Proctor', value: 'dormitory' }];
+    return [{ label: 'Dormitory Main', value: 'dormitory_main' }];
   })();
 
   const defaultExitPassDept =
-    exitPassOfficeOptions.find((o) => o.value === 'dormitory')?.value ||
+    exitPassOfficeOptions.find((o) => o.value.startsWith('dormitory'))?.value ||
     exitPassOfficeOptions[0]?.value ||
-    'dormitory';
+    'dormitory_main';
+
+  // ✅ Resolve legacy 'dormitory' → active workflow role (e.g. dormitory_main)
+  const resolveExitPassTarget = (existingTarget?: string) => {
+    const norm = normalizeRole(existingTarget || '');
+
+    // 1. Exact match with an active option
+    if (norm && exitPassOfficeOptions.some((o) => o.value === norm)) {
+      return norm;
+    }
+
+    // 2. Legacy generic dormitory values → pick matching active workflow step
+    if (norm === '' || norm === 'dormitory' || norm === 'dormitory_proctor') {
+      const dormOpt =
+        exitPassOfficeOptions.find((o) => o.value.startsWith('dormitory')) ||
+        exitPassOfficeOptions.find((o) => o.label.toLowerCase().includes('dormitory'));
+      if (dormOpt) return dormOpt.value;
+    }
+
+    // 3. Fallback to default valid option
+    return defaultExitPassDept;
+  };
+
+  // ✅ Auto-heal pending exit passes that were saved with legacy 'dormitory'
+  useEffect(() => {
+    if (!exitPass) return;
+    if (exitPass.status !== 'pending') return;
+    if (!exitPassOfficeOptions.length) return;
+
+    const current = normalizeRole(exitPass.target_department || '');
+    const desired = resolveExitPassTarget(current);
+
+    if (desired && desired !== current) {
+      apiFetch(`student/exit-pass/${exitPass.id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          target_department: desired,
+          items: exitPass.items || [],
+          status: 'pending',
+          dorm_note: '',
+        }),
+      })
+        .then(() => {
+          // Refresh silently so staff sees the pass under the corrected role
+          loadExitPass();
+        })
+        .catch(() => {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [exitPass, workflow]);
 
   const getExitPassOfficeLabel = (roleValue?: string) => {
-    const key = normalizeRole(roleValue || 'dormitory');
+    const key = normalizeRole(roleValue || '');
     const found = exitPassOfficeOptions.find((o) => o.value === key);
     if (found) return found.label;
     const wf = workflow.find((s) => normalizeRole(s.role_required) === key);
-    return wf?.name || key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+    return wf?.name || key.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()) || 'Office';
   };
 
   const openExitPassModal = () => {
+    const validTarget = resolveExitPassTarget(exitPass?.target_department);
+
     if (exitPass && exitPass.status === 'rejected' && Array.isArray(exitPass.items)) {
       exitPassForm.setFieldsValue({
-        target_department: normalizeRole(exitPass.target_department || defaultExitPassDept),
+        target_department: validTarget,
         items: exitPass.items.map((i: any) => ({
           item: i.item,
           quantity: i.quantity,
@@ -266,9 +317,7 @@ export default function StudentDashboard() {
     } else {
       exitPassForm.resetFields();
       exitPassForm.setFieldsValue({
-        target_department: exitPass?.target_department
-          ? normalizeRole(exitPass.target_department)
-          : defaultExitPassDept,
+        target_department: validTarget,
         items: [{}],
       });
     }
@@ -281,10 +330,13 @@ export default function StudentDashboard() {
       const url = isResubmit ? `student/exit-pass/${exitPass.id}` : 'student/exit-pass';
       const method = isResubmit ? 'PATCH' : 'POST';
 
+      // ✅ Always submit a valid active workflow role
+      const target = resolveExitPassTarget(values.target_department || defaultExitPassDept);
+
       await apiFetch(url, {
         method,
         body: JSON.stringify({
-          target_department: values.target_department || defaultExitPassDept,
+          target_department: target,
           items: values.items,
           ...(isResubmit ? { status: 'pending', dorm_note: '' } : {}),
         }),
@@ -308,7 +360,7 @@ export default function StudentDashboard() {
     setIsCertificateOpen(true);
   };
 
-  // ✅ DYNAMIC STAGES ENGINE (now includes Office Directory fields from WorkflowStep)
+  // ✅ DYNAMIC STAGES ENGINE (includes Office Directory fields from WorkflowStep)
   const stages = workflow.map((step) => {
     const roleKey = normalizeRole(step.role_required);
     const approval = form?.approvals?.find((a: any) => a.step === step.id && a.status === 'approved');
@@ -824,11 +876,10 @@ export default function StudentDashboard() {
 
       {/* 4. MODALS */}
       <GraduationDossierModal open={isDossierOpen} onClose={() => setIsDossierOpen(false)} form={form} user={user} stages={stages} />
-      {/* ✅ Pass stages so the modal can resolve the dynamic registrar name */}
       <ClearanceCertificateModal open={isCertificateOpen} onClose={() => setIsCertificateOpen(false)} form={form} stages={stages} />
       <ExitSurveyModal open={isExitSurveyOpen} onClose={() => setIsExitSurveyOpen(false)} onCompleted={() => { message.success('Exit survey recorded!'); setIsExitSurveyOpen(false); }} />
 
-      {/* ✅ PROPERTY EXIT PASS MODAL (with Dynamic Target Office Select) */}
+      {/* ✅ PROPERTY EXIT PASS MODAL (Dynamic Target Office Select + legacy mapping) */}
       <Modal
         title={exitPass && exitPass.status === 'rejected' ? 'Fix & Resubmit Property List' : 'Register Property for Exit'}
         open={isExitPassModalOpen}
@@ -894,7 +945,7 @@ export default function StudentDashboard() {
         </Form>
       </Modal>
 
-      {/* ✅ UPDATED: STUDENT QUICK VERIFICATION QR PASS (real verifiable URL + cert ref) */}
+      {/* ✅ STUDENT QUICK VERIFICATION QR PASS */}
       <Modal
         title="Student Quick Verification QR Pass"
         open={isQRModalOpen}
