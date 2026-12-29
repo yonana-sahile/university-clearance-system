@@ -5,6 +5,8 @@ from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 from django.http import HttpResponse
 from django.db.models import Q
+from django.db.models.functions import Replace
+from django.db.models import Value
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
@@ -60,32 +62,83 @@ def _backend_base_url(request):
     return f"{proto}://{host}".rstrip('/')
 
 
-# ============================================================
-# ✅ NEW: MATCH A PAYMENT TO A ROLE (slug OR step name)
-# ============================================================
-def _payment_q_for_role(role):
+def _canonical_department(raw_value):
     """
-    Matches a PaymentRecord to a staff role.
+    Map whatever the student sent (step name, underscore variant, role slug)
+    to the canonical `role_required` slug from WorkflowStep (if it matches).
 
-    Matches either:
-      1. department_type == role slug (e.g. 'librarian')
-      2. department_type == normalize_role(step.name) for any active
-         workflow step whose role_required == role
-         (e.g. 'Main Library' -> 'main_library')
-
-    Dynamic: works for any role admin adds to the workflow.
+    Examples:
+      "Main Library"        -> "librarian"
+      "Department Head"     -> "departmenthead"
+      "department_head"     -> "departmenthead"
+      "Sport Officer"       -> "sport_officer"
+      "unknown_office"      -> "unknown_office" (normalized)
     """
     from clearance_app.models import WorkflowStep
 
-    q = Q(department_type__iexact=role)
-    step_names = WorkflowStep.objects.filter(
-        role_required__iexact=role,
-        is_active=True
-    ).values_list('name', flat=True)
-    for name in step_names:
-        if name:
-            q |= Q(department_type__iexact=normalize_role(name))
+    raw = (raw_value or '').strip()
+    if not raw:
+        return 'librarian'
+
+    # 1. Exact step name match
+    step = WorkflowStep.objects.filter(name__iexact=raw, is_active=True).first()
+    if step and step.role_required:
+        return normalize_role(step.role_required)
+
+    norm_raw = normalize_role(raw)
+
+    # 2. Exact normalized role match
+    step = WorkflowStep.objects.filter(
+        role_required__iexact=norm_raw, is_active=True
+    ).first()
+    if step and step.role_required:
+        return normalize_role(step.role_required)
+
+    # 3. Squashed match (ignore underscores) against workflow roles
+    squashed = norm_raw.replace('_', '')
+    for req in WorkflowStep.objects.filter(is_active=True).values_list('role_required', flat=True):
+        if req and normalize_role(req).replace('_', '') == squashed:
+            return normalize_role(req)
+
+    return norm_raw or 'librarian'
+
+
+def _payment_q_for_role(role):
+    """
+    Build a Q object matching PaymentRecord rows that belong to `role`.
+    Includes:
+      - exact canonical slug
+      - squashed slug (underscores removed)
+      - any active WorkflowStep.name / role_required that squashed-matches
+    """
+    from clearance_app.models import WorkflowStep
+
+    role_norm = normalize_role(role)
+    role_squashed = role_norm.replace('_', '')
+
+    q = Q(department_type__iexact=role_norm) | Q(department_type__iexact=role_squashed)
+
+    for name, req in WorkflowStep.objects.filter(is_active=True).values_list('name', 'role_required'):
+        req_squashed = normalize_role(req or '').replace('_', '')
+        if req_squashed and req_squashed == role_squashed:
+            if name:
+                nm = normalize_role(name)
+                q |= Q(department_type__iexact=nm)
+                q |= Q(department_type__iexact=nm.replace('_', ''))
+            if req:
+                rq = normalize_role(req)
+                q |= Q(department_type__iexact=rq)
+                q |= Q(department_type__iexact=rq.replace('_', ''))
+
     return q
+
+
+def _filter_payments_for_role(qs, role):
+    """Apply robust role matching (including underscore-insensitive compare)."""
+    role_squashed = normalize_role(role).replace('_', '')
+    q = _payment_q_for_role(role)
+    qs = qs.annotate(dept_squashed=Replace('department_type', Value('_'), Value('')))
+    return qs.filter(q | Q(dept_squashed__iexact=role_squashed))
 
 
 # ============================================================
@@ -106,7 +159,7 @@ def submit_payment(request):
     data = request.data
     method = PaymentMethod.objects.filter(id=data.get('payment_method_id')).first()
 
-    department_type = normalize_role(data.get('department_type') or 'librarian')
+    department_type = _canonical_department(data.get('department_type') or 'librarian')
 
     record = PaymentRecord.objects.create(
         transaction_id=data.get('transaction_id') or f"PAY-{int(timezone.now().timestamp())}",
@@ -139,8 +192,8 @@ def pending_payments(request):
     elif role == 'admin':
         qs = PaymentRecord.objects.filter(status='pending')
     else:
-        qs = PaymentRecord.objects.filter(status='pending').filter(
-            _payment_q_for_role(role)
+        qs = _filter_payments_for_role(
+            PaymentRecord.objects.filter(status='pending'), role
         )
 
     qs = qs.order_by('-id')
@@ -159,8 +212,8 @@ def verified_payments(request):
     elif role == 'admin':
         qs = PaymentRecord.objects.exclude(status='pending')
     else:
-        qs = PaymentRecord.objects.exclude(status='pending').filter(
-            _payment_q_for_role(role)
+        qs = _filter_payments_for_role(
+            PaymentRecord.objects.exclude(status='pending'), role
         )
 
     qs = qs.order_by('-id')
@@ -192,13 +245,15 @@ def verify_payment(request, payment_id):
     except PaymentRecord.DoesNotExist:
         return Response({'detail': 'Payment not found.'}, status=404)
 
-    if role != 'admin' and not PaymentRecord.objects.filter(
-        id=payment_id
-    ).filter(_payment_q_for_role(role)).exists():
-        return Response(
-            {'detail': 'This payment belongs to another department.'},
-            status=403
-        )
+    if role != 'admin':
+        allowed = _filter_payments_for_role(
+            PaymentRecord.objects.filter(id=payment_id), role
+        ).exists()
+        if not allowed:
+            return Response(
+                {'detail': 'This payment belongs to another department.'},
+                status=403
+            )
 
     action = (request.data.get('action') or 'approve').lower()
     reason = request.data.get('reason', '')
@@ -237,7 +292,7 @@ def initiate_chapa_payment(request):
         return Response({'detail': 'Amount must be greater than 0.'}, status=400)
 
     amount_cents = int(round(amount_etb * 100))
-    department = normalize_role(request.data.get('department_type') or 'librarian')
+    department = _canonical_department(request.data.get('department_type') or 'librarian')
 
     secret_key = _clean_chapa_key()
     if not secret_key:
@@ -355,13 +410,20 @@ def chapa_webhook(request):
     try:
         webhook_data = json.loads(request.body)
 
+        # ✅ Chapa v2 sometimes nests payload under "data"
+        payload = webhook_data.get('data') if isinstance(webhook_data.get('data'), dict) else webhook_data
+
         merchant_ref = (
-            webhook_data.get('merchant_reference')
+            payload.get('merchant_reference')
+            or payload.get('tx_ref')
+            or webhook_data.get('merchant_reference')
             or webhook_data.get('tx_ref')
             or ''
         )
         status_raw = (
-            webhook_data.get('status')
+            payload.get('status')
+            or payload.get('event')
+            or webhook_data.get('status')
             or webhook_data.get('event')
             or ''
         ).lower()
