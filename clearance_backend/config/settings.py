@@ -156,3 +156,9 @@ CHAPA_BASE_URL = config('CHAPA_BASE_URL', default='https://api.chapa.global/v2')
 
 # Frontend base URL fallback (used when browser Origin header is missing)
 FRONTEND_URL = config('FRONTEND_URL', default='http://localhost:5173').rstrip('/')
+
+# ============================================================
+# ✅ GEMINI AI ASSISTANT (google-genai SDK)
+# ============================================================
+GEMINI_API_KEY = config('GEMINI_API_KEY', default='').strip().strip('"').strip("'")
+GEMINI_MODEL = config('GEMINI_MODEL', default='gemini-3.5-flash').strip()
