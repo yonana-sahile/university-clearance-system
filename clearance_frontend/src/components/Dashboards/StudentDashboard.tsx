@@ -824,7 +824,8 @@ export default function StudentDashboard() {
 
       {/* 4. MODALS */}
       <GraduationDossierModal open={isDossierOpen} onClose={() => setIsDossierOpen(false)} form={form} user={user} stages={stages} />
-      <ClearanceCertificateModal open={isCertificateOpen} onClose={() => setIsCertificateOpen(false)} form={form} />
+      {/* ✅ Pass stages so the modal can resolve the dynamic registrar name */}
+      <ClearanceCertificateModal open={isCertificateOpen} onClose={() => setIsCertificateOpen(false)} form={form} stages={stages} />
       <ExitSurveyModal open={isExitSurveyOpen} onClose={() => setIsExitSurveyOpen(false)} onCompleted={() => { message.success('Exit survey recorded!'); setIsExitSurveyOpen(false); }} />
 
       {/* ✅ PROPERTY EXIT PASS MODAL (with Dynamic Target Office Select) */}
