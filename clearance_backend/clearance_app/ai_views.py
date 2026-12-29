@@ -13,9 +13,14 @@ from payments.models import DueRecord, PaymentRecord
 # ============================================================
 # CONFIG
 # ============================================================
-# Fast model (real, supported name). Falls back safely.
-DEFAULT_MODEL = "gemini-2.5-flash"   # ✅ fast + reliable for chat
-MAX_OUTPUT_TOKENS = 300              # short answers → much faster
+# Default replacement model for new API keys; falls back across supported candidates.
+DEFAULT_MODEL = "gemini-3.5-flash-lite"
+FALLBACK_MODELS = (
+    "gemini-3.5-flash-lite",
+    "gemini-2.5-flash",
+    "gemini-2.5-flash-lite",
+)
+MAX_OUTPUT_TOKENS = 300              # short answers -> much faster
 TEMPERATURE = 0.4
 REQUEST_TIMEOUT = 20                 # seconds per attempt
 MAX_RETRIES = 2                      # total attempts = 1 + retries
@@ -29,7 +34,7 @@ FALLBACK_REPLY = (
 # HELPER: trim context so prompt stays tiny & fast
 # ============================================================
 def _build_context(user):
-    # ✅ Only essential workflow fields — no lat/lng/building/officer/etc.
+    # Only essential workflow fields — no lat/lng/building/officer/etc.
     workflow_steps = list(
         WorkflowStep.objects.filter(is_active=True)
         .order_by('order', 'id')
@@ -53,7 +58,7 @@ def _build_context(user):
         }
 
         if form:
-            # ✅ Only last 6 approvals (not full history)
+            # Only last 6 approvals (not full history)
             approvals = [
                 {
                     'step': a.step.name if a.step else None,
@@ -79,7 +84,7 @@ def _build_context(user):
         else:
             context['clearance'] = {'overall_status': 'not_submitted'}
 
-        # ✅ Only pending / recent payments (cap 5)
+        # Only pending / recent payments (cap 5)
         payments = list(
             PaymentRecord.objects.filter(student=user)
             .order_by('-id')
@@ -87,7 +92,7 @@ def _build_context(user):
         )
         context['payments'] = payments
 
-        # ✅ Only unpaid dues
+        # Only unpaid dues
         dues = list(
             DueRecord.objects.filter(student_id=user.id_number)
             .exclude(status='paid')
@@ -99,37 +104,56 @@ def _build_context(user):
 
 
 # ============================================================
-# HELPER: single Gemini call with retry + timeout
+# HELPER: Gemini call with model fallback + retry
 # ============================================================
-def _call_gemini(api_key, model_name, prompt):
+def _call_gemini(api_key, preferred_model, prompt):
     client = genai.Client(api_key=api_key)
+
+    models_to_try = []
+    if preferred_model:
+        models_to_try.append(preferred_model)
+    for candidate in FALLBACK_MODELS:
+        if candidate not in models_to_try:
+            models_to_try.append(candidate)
 
     config = genai_types.GenerateContentConfig(
         max_output_tokens=MAX_OUTPUT_TOKENS,
         temperature=TEMPERATURE,
+        thinking_config=genai_types.ThinkingConfig(thinking_budget=0),
     )
 
     last_error = None
-    for attempt in range(MAX_RETRIES + 1):
-        try:
-            response = client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=config,
-            )
-            text = (getattr(response, 'text', None) or '').strip()
-            if text:
-                return text, None
-            last_error = 'empty_response'
-        except Exception as e:
-            last_error = str(e)
-            # Retry only on likely-transient errors
-            msg = str(e).lower()
-            if any(k in msg for k in ('429', 'quota', 'rate', '500', '503', 'timeout', 'deadline')):
-                time.sleep(1.5 * (attempt + 1))
-                continue
-            # Non-retryable (bad key, invalid model, etc.) → stop
-            break
+    for model_name in models_to_try:
+        for attempt in range(MAX_RETRIES + 1):
+            try:
+                response = client.models.generate_content(
+                    model=model_name,
+                    contents=prompt,
+                    config=config,
+                )
+                text = (getattr(response, 'text', None) or '').strip()
+                if text:
+                    return text, None
+                last_error = f"{model_name}: empty_response"
+                break
+            except Exception as e:
+                err_msg = str(e)
+                last_error = f"{model_name}: {err_msg}"
+                lowered = err_msg.lower()
+
+                # Deprecated / unavailable model -> try next model immediately
+                if '404' in err_msg or 'not_found' in lowered:
+                    break
+
+                # Retry transient rate limits / server errors
+                if any(k in lowered for k in ('429', 'quota', 'rate', '500', '503', 'timeout', 'deadline')):
+                    if attempt < MAX_RETRIES:
+                        time.sleep(1.5 * (attempt + 1))
+                        continue
+                    break
+
+                # Non-retryable error (bad API key, permissions, etc.)
+                return None, last_error
 
     return None, last_error
 
@@ -163,7 +187,7 @@ def ai_assistant_chat(request):
         f"STUDENT QUESTION:\n{question}"
     )
 
-    # ✅ Prefer env override; else safe default
+    # Prefer env override; else safe default
     model_name = (
         getattr(settings, 'GEMINI_MODEL', '') or DEFAULT_MODEL
     ).strip()
@@ -178,5 +202,5 @@ def ai_assistant_chat(request):
             status=200,
         )
 
-    # ✅ Do NOT echo context back to the browser (keeps response small & fast)
+    # Do NOT echo context back to the browser (keeps response small & fast)
     return Response({'reply': reply}, status=200)
