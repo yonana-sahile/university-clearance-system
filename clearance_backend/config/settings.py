@@ -161,4 +161,8 @@ FRONTEND_URL = config('FRONTEND_URL', default='http://localhost:5173').rstrip('/
 # ✅ GEMINI AI ASSISTANT (google-genai SDK)
 # ============================================================
 GEMINI_API_KEY = config('GEMINI_API_KEY', default='').strip().strip('"').strip("'")
-GEMINI_MODEL = config('GEMINI_MODEL', default='gemini-3.5-flash').strip()
+
+# ✅ FIXED: use a real fast Flash model. `gemini-3.5-flash` does not exist
+# and was causing random AI failures / slow fallback loops.
+# Fast stable models: gemini-2.5-flash (recommended), gemini-2.0-flash-exp
+GEMINI_MODEL = config('GEMINI_MODEL', default='gemini-2.5-flash').strip()
