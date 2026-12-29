@@ -1,17 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import {
-  Card,
-  Input,
-  Button,
-  Avatar,
-  Typography,
-  Space,
-  message,
-} from 'antd';
-import {
-  SendOutlined,
-  UserOutlined,
-} from '@ant-design/icons';
+import { Card, Input, Button, Avatar, Typography, Space, message } from 'antd';
+import { SendOutlined, UserOutlined } from '@ant-design/icons';
 import { apiFetch, getSession } from '../../utils/api';
 import type { ChatMessage, ChatRoom } from '../../types';
 
@@ -27,6 +16,7 @@ export default function ChatSystem({ room }: Props) {
   const [loading, setLoading] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const user = getSession();
+  const isStaff = !!(user && user.role && user.role !== 'student');
 
   useEffect(() => {
     loadMessages();
@@ -78,17 +68,25 @@ export default function ChatSystem({ room }: Props) {
       await apiFetch('chat/send/', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          room_id: room.id,
-          content: textToSend,
-        }),
+        body: JSON.stringify({ room_id: room.id, content: textToSend }),
       });
     } catch (err) {
       message.error('Failed to send message');
-      // Roll back the optimistic message on failure
       setMessages((prev) => prev.filter((m) => m.id !== optimistic.id));
     }
   };
+
+  // ✅ Role-aware header
+  const headerName = isStaff
+    ? (room as any).student_name ||
+      (room as any).student?.full_name ||
+      room.name ||
+      'Student'
+    : room.name || room.staff_name || room.student_name;
+
+  const headerSub = isStaff
+    ? room.name || (room as any).staff_role?.replace(/_/g, ' ')
+    : 'Online Support Assistant';
 
   return (
     <Card
@@ -96,26 +94,16 @@ export default function ChatSystem({ room }: Props) {
         <Space>
           <Avatar icon={<UserOutlined />} style={{ background: '#2563eb' }} />
           <div>
-            <div style={{ fontWeight: 700, fontSize: 14 }}>
-              {room.name || room.staff_name || room.student_name}
-            </div>
-            <Text type="secondary" style={{ fontSize: 11 }}>
-              Online Support Assistant
-            </Text>
+            <div style={{ fontWeight: 700, fontSize: 14 }}>{headerName}</div>
+            <Text type="secondary" style={{ fontSize: 11 }}>{headerSub}</Text>
           </div>
         </Space>
       }
       style={{ borderRadius: 16 }}
       styles={{
-        body: {
-          padding: 0,
-          display: 'flex',
-          flexDirection: 'column',
-          height: 480,
-        },
+        body: { padding: 0, display: 'flex', flexDirection: 'column', height: 480 },
       }}
     >
-      {/* MESSAGES LIST */}
       <div
         style={{
           flex: 1,
@@ -124,9 +112,13 @@ export default function ChatSystem({ room }: Props) {
           background: '#f8fafc',
         }}
       >
+        {loading && (
+          <div style={{ textAlign: 'center', padding: 20, color: '#94a3b8' }}>
+            Loading messages...
+          </div>
+        )}
         {messages.map((msg, idx) => {
-          const isOwn =
-            msg.is_own || msg.sender?.username === user?.username;
+          const isOwn = msg.is_own || msg.sender?.username === user?.username;
           return (
             <div
               key={msg.id ?? idx}
@@ -161,9 +153,7 @@ export default function ChatSystem({ room }: Props) {
                 >
                   {msg.sender?.full_name || msg.sender?.username || 'Officer'}
                 </div>
-                <div style={{ fontSize: 13, lineHeight: 1.5 }}>
-                  {msg.content}
-                </div>
+                <div style={{ fontSize: 13, lineHeight: 1.5 }}>{msg.content}</div>
                 <div
                   style={{
                     fontSize: 9,
@@ -184,7 +174,6 @@ export default function ChatSystem({ room }: Props) {
         <div ref={messagesEndRef} />
       </div>
 
-      {/* INPUT AREA */}
       <div
         style={{
           padding: 12,
